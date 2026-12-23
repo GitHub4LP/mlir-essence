@@ -1,0 +1,167 @@
+import Essence.Conformance
+
+/-!
+# Dominance and scope judgment
+
+Scoping composes three layers: hierarchy, region kind, and CFG dominance.
+This module defines that judgment over a graph whose boundary inputs are
+the initially visible values.
+
+- In an SSACFG region, a use of a value defined in the region requires the
+  definition to dominate the use: block dominance in the CFG, plus order
+  within a block. Block arguments dominate their whole block.
+- In a graph region, every value defined in the region is in scope
+  throughout it; order is not meaningful and cycles are allowed.
+- A use inside a nested region may capture exactly the values visible at
+  the parent operation. A value defined inside a nested region is never
+  visible outside it.
+- Unknown region kind yields `unknown`. Fuel exhaustion yields `unknown`,
+  never a guessed verdict.
+- Unreachable blocks are rejected rather than relaxed: dominance over an
+  unreachable block is vacuous in the official verifier, and this model
+  deliberately does not inherit that relaxation.
+
+Successor edges are taken from every operation's successor slots.
+Restricting successors to terminators is a declaration-level obligation
+checked by conformance and mechanism summaries, not assumed here.
+-/
+
+namespace Essence
+
+namespace Dominance
+
+/-- Definitions at the top level of a region: block arguments and results
+of operations directly in its blocks, with block and order position.
+Block arguments sit at position zero, before every operation. Definitions
+inside nested regions are not top-level and never leak out. -/
+def topLevelDefs (r : Region) : List (ValueId × BlockId × Nat) :=
+  r.blocks.flatMap (fun b =>
+    b.args.map (fun v => (v.1, b.id, 0)) ++
+    b.ops.zipIdx.flatMap (fun p =>
+      p.1.results.map (fun v => (v.1, b.id, p.2 + 1))))
+
+/-- CFG edges of a region from successor slots. -/
+def edges (r : Region) : List (BlockId × BlockId) :=
+  r.blocks.flatMap (fun b =>
+    b.ops.flatMap (fun op => op.successors.map (fun s => (b.id, s.1))))
+
+private def expand (es : List (BlockId × BlockId)) (excluded : Option BlockId)
+    (visited : List BlockId) : List BlockId :=
+  visited ++ (es.filter (fun e =>
+    e.1 ∈ visited && !(excluded == some e.2) && e.2 ∉ visited)).map Prod.snd
+
+private def reachableGo : Nat → List (BlockId × BlockId) → Option BlockId →
+    List BlockId → List BlockId
+  | 0, _, _, visited => visited
+  | fuel + 1, es, excluded, visited =>
+      reachableGo fuel es excluded (expand es excluded visited)
+
+/-- Blocks reachable from the entry block, optionally with one block
+removed. Removing the entry block leaves nothing reachable. -/
+def reachable (r : Region) (excluded : Option BlockId) : List BlockId :=
+  match r.blocks with
+  | [] => []
+  | b :: _ =>
+      if excluded == some b.id then []
+      else reachableGo (r.blocks.length + 1) (edges r) excluded [b.id]
+
+/-- Block `a` dominates block `b` when `b` is reachable and every path
+from the entry to `b` passes through `a`, checked by removal. -/
+def dominates (r : Region) (a b : BlockId) : Bool :=
+  a == b || (b ∈ reachable r none && b ∉ reachable r (some a))
+
+theorem dominates_refl (r : Region) (a : BlockId) : dominates r a a = true := by
+  simp [dominates]
+
+/-- Values visible at a point in an SSACFG region: the outer visible set
+plus top-level definitions dominating that point. -/
+def visibleAt (r : Region) (outer : List ValueId) (block : BlockId)
+    (pos : Nat) : List ValueId :=
+  outer ++ (topLevelDefs r).filterMap (fun d =>
+    if dominates r d.2.1 block && (d.2.1 != block || d.2.2 < pos)
+    then some d.1 else none)
+
+/-- Verdicts for the direct SSA uses of an operation. -/
+def useVerdicts (visible : List ValueId) (op : Operation) : List Verdict :=
+  (op.operands ++ op.successors.flatMap Prod.snd).map
+    (fun u => if u ∈ visible then .accept else .reject)
+
+/-- Scope verdict of one region given the values visible from above. -/
+def regionVerdict : Nat → List ValueId → Region → Verdict
+  | 0, _, _ => .unknown
+  | fuel + 1, outer, r =>
+      match r.kind with
+      | .unknown => .unknown
+      | .graph =>
+          if r.blocks.length > 1 then .reject
+          else
+            let visible := outer ++ (topLevelDefs r).map Prod.fst
+            allVerdict (r.blocks.flatMap (fun b =>
+              b.ops.flatMap (fun op =>
+                useVerdicts visible op ++
+                op.regions.map (regionVerdict fuel visible))))
+      | .ssacfg =>
+          let reachableBlocks := reachable r none
+          allVerdict (r.blocks.flatMap (fun b =>
+            (if b.id ∈ reachableBlocks then .accept else .reject) ::
+            b.ops.zipIdx.flatMap (fun p =>
+              let visible := visibleAt r outer b.id (p.2 + 1)
+              useVerdicts visible p.1 ++
+              p.1.regions.map (regionVerdict fuel visible))))
+
+theorem regionVerdict_unknown_kind {fuel : Nat} {outer : List ValueId}
+    {r : Region} (h : r.kind = .unknown) :
+    regionVerdict (fuel + 1) outer r = .unknown := by
+  obtain ⟨kind, blocks⟩ := r
+  simp only [] at h
+  subst h
+  rfl
+
+/-- Dominance/scope verdict of a whole graph: boundary inputs are the
+initially visible values. A boundary output is accepted when visible
+without designating an exit block; an output defined in an SSACFG body
+but not visible from the entry block is `unknown`, because its legality
+depends on which exit yields it, which this layer does not designate. -/
+def graphVerdict (fuel : Nat) (g : Graph) : Verdict :=
+  let outer := g.boundary.inputs.map Prod.fst
+  let defined := (topLevelDefs g.body).map Prod.fst
+  let entryVisible :=
+    match g.body.kind, g.body.blocks with
+    | .graph, _ => outer ++ defined
+    | .ssacfg, b :: _ => visibleAt g.body outer b.id (b.ops.length + 1)
+    | _, _ => outer
+  let outputVerdict (v : ValueId) : Verdict :=
+    if v ∈ entryVisible then .accept
+    else if v ∈ defined then .unknown
+    else .reject
+  Verdict.and (regionVerdict fuel outer g.body)
+    (allVerdict (g.boundary.outputs.map (fun o => outputVerdict o.1)))
+
+/-! Specification examples: the same cyclic use is legal in a graph
+region and illegal in an SSACFG region. -/
+
+private def cyclicOp : Operation where
+  decl := ⟨"test", "op"⟩
+  operands := [1]
+  results := [(1, .ctor .type ⟨"builtin", "index"⟩ [])]
+  properties := []
+  inherentAttrs := []
+  discardableAttrs := []
+  successors := []
+  regions := []
+
+example : regionVerdict 2 [] ⟨.graph, [⟨0, [], [cyclicOp]⟩]⟩ = .accept := by
+  decide
+
+example : regionVerdict 2 [] ⟨.ssacfg, [⟨0, [], [cyclicOp]⟩]⟩ = .reject := by
+  decide
+
+example : regionVerdict 2 [] ⟨.unknown, [⟨0, [], [cyclicOp]⟩]⟩ = .unknown := by
+  decide
+
+#print axioms dominates_refl
+#print axioms regionVerdict_unknown_kind
+
+end Dominance
+
+end Essence

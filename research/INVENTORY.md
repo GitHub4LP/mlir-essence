@@ -10,20 +10,18 @@ Date: 2026-12-23. This is a starting enumeration, not a completeness claim.
 | eudsl | `2ba0ec9b1dc14ed6d4bed95d64bd9dc490603147` |
 | xDSL | `7e521d01686249fd2185ac936fa0b76f7a548b53` |
 
-These snapshots are not yet pinned as the project baseline, and the `.td`
-snapshot delivered by any Python wheel must be reconciled with the chosen
-llvm-project commit before ingestion claims are made.
+The llvm-project and eudsl snapshots are pinned as the project baseline in
+`research/PROVENANCE.md`, which also records the divergence between the
+pinned tree and the `.td` files shipped in the `mlir-python-bindings`
+wheel. Ingestion claims must state which snapshot they are about.
+`tools/inventory.py` enumerates the source inventory mechanically and
+computes reconciliation differences against a model ledger.
 
 ## Locally enumerable official surface
 
 The sparse llvm-project checkout exposes `mlir/docs` and parts of
 `mlir/include/mlir/{IR,Interfaces,Transforms,Conversion,Dialect,TableGen}` plus
-`mlir/lib/{IR,Transforms}`. Mechanical counts from prior research on this tree:
-
-- `include/mlir/IR`: 27 `.td`, 60 `.h`;
-- `include/mlir/Interfaces`: 27 `.td`, 29 `.h`;
-- `include/mlir/Dialect`: 46 dialect directories, 277 `.td`;
-- `include/mlir/Conversion`: 91 directories, 128 `.h`.
+`mlir/lib/{IR,Transforms}`. The enumerable surface is the directory tree itself; counts are not recorded because they change with every upstream snapshot and prove nothing about coverage.
 
 Dialect directories observed: AMDGPU, Affine, Arith, ArmNeon, ArmSME, ArmSVE,
 Async, Bufferization, Complex, ControlFlow, DLTI, EmitC, Func, GPU, IRDL,

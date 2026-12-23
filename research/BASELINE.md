@@ -13,7 +13,7 @@ The predecessor, `GitHub4LP/mlir-visual-frontend`, reached an MLIR Essence metam
 5. Essence v1: a single Lean semantic authority, thin ODS/IR ingestion, native/composite schema sharing, principal signatures, and refinement;
 6. rapid Graph-morphism and executable-driver expansion.
 
-The current reachable history is a rewritten/squashed Essence-stage history (9 commits, HEAD `792d909` at research time); earlier work survives partly in local unreachable objects and research records. The first reachable commit already introduces about 14.6k lines, so reachable history alone is not the full path.
+The reachable history is a rewritten/squashed Essence-stage history; earlier work survives partly in local unreachable objects and research records, so reachable history alone is not the full path.
 
 Established and worth inheriting:
 
@@ -36,7 +36,7 @@ Not established, despite strong documentation language:
 
 Historical paths not to repeat: visual/editing surface, dual Python/Lean semantic authorities, per-op certification, numeric specializations, IRDL as core, incremental workspace before core semantics, zero-gap/zero-opaque slogans, and driver/session/CLI expansion before morphism semantics.
 
-Coverage note: predecessor README, requirements, Essence specification, theorem index, and core Term/IR/Morphism/import-audit code were read in depth; Unify/Query/Interface proof bodies and most tests were mechanically inventoried rather than read line by line. The last independently full-checked predecessor state in prior research was `3494108`; HEAD `792d909` was not rebuilt for this baseline.
+Coverage note: predecessor README, requirements, Essence specification, theorem index, and core Term/IR/Morphism/import-audit code were read in depth; Unify/Query/Interface proof bodies and most tests were mechanically inventoried rather than read line by line.
 
 ## Reference system: roles and limits
 
