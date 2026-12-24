@@ -1,7 +1,10 @@
 import Essence.Dominance
 import Essence.Mechanism
 import Essence.Typing
+import Essence.Yield
 import Essence.Satisfaction
+import Essence.Shaped
+import Essence.Interpret
 
 /-!
 # Graph well-formedness judgment
@@ -12,7 +15,11 @@ region-kind agreement, terminator discipline, entry-block
 predecessors, and the structural trait obligations registered in the
 trait contract registry (`IsolatedFromAbove`, `SingleBlock`, `NoRegionArguments`,
 `AttrSizedOperandSegments`, `AttrSizedResultSegments`,
-`SameVariadicOperandSize`, `SameVariadicResultSize`)
+`SameVariadicOperandSize`, `SameVariadicResultSize`,
+`SameTypeOperands`, `SameOperandsAndResultType`,
+`SameOperandsShape`, `SameOperandsAndResultShape`,
+`SameOperandsElementType`, `SameOperandsAndResultElementType`, and
+the `All*Match` / `VariadicAll*Match` predicate traits)
 — composed into one three-valued graph judgment. Composition is Kleene
 conjunction: a definite violation anywhere rejects, and an unknown
 anywhere (unregistered op, unknown region kind, unrecorded trait)
@@ -168,6 +175,276 @@ def noRegionArgumentsVerdict (r : Region) : Verdict :=
   | [] => .accept
   | entry :: _ => if entry.args.isEmpty then .accept else .reject
 
+/-- ODS identity of the same-operand-type trait. -/
+def sameTypeOperandsTraitId : CtorId := ⟨"ods", "SameTypeOperands"⟩
+
+/-- ODS identity of the same-operand-and-result-type trait. -/
+def sameOperandsAndResultTypeTraitId : CtorId :=
+  ⟨"ods", "SameOperandsAndResultType"⟩
+
+/-- ODS identity of the same-operand-shape trait. -/
+def sameOperandsShapeTraitId : CtorId := ⟨"ods", "SameOperandsShape"⟩
+
+/-- ODS identity of the same-operand-and-result-shape trait. -/
+def sameOperandsAndResultShapeTraitId : CtorId :=
+  ⟨"ods", "SameOperandsAndResultShape"⟩
+
+/-- ODS identity of the same-operand-element-type trait. -/
+def sameOperandsElementTypeTraitId : CtorId :=
+  ⟨"ods", "SameOperandsElementType"⟩
+
+/-- ODS identity of the same-operand-and-result-element-type trait. -/
+def sameOperandsAndResultElementTypeTraitId : CtorId :=
+  ⟨"ods", "SameOperandsAndResultElementType"⟩
+
+/-- Count obligation the official shape/element/type trait verifiers
+carry alongside agreement: at least one operand, and for the
+operand-and-result forms at least one result. Agreement over an
+empty list must not discharge it. -/
+def atLeastOneVerdict (operands results : Nat) (needResult : Bool) :
+    Verdict :=
+  if operands = 0 || (needResult && results = 0) then .reject
+  else .accept
+
+/-- Two carried types under a same-type obligation: identical terms
+accept, distinct ground terms reject, and unresolved terms stay
+`unknown` rather than being guessed equal or distinct. -/
+def sameTypeVerdict (a b : Term) : Verdict :=
+  if a.beq b then .accept
+  else if a.isGround && b.isGround then .reject
+  else .unknown
+
+theorem sameTypeVerdict_mismatch {a b : Term}
+    (hbeq : a.beq b = false) (ha : a.isGround = true)
+    (hb : b.isGround = true) : sameTypeVerdict a b = .reject := by
+  simp [sameTypeVerdict, hbeq, ha, hb]
+
+theorem sameTypeVerdict_unresolved {a b : Term}
+    (hbeq : a.beq b = false) (ha : a.isGround = false) :
+    sameTypeVerdict a b = .unknown := by
+  simp [sameTypeVerdict, hbeq, ha]
+
+/-- All carried types in a list agree. A missing carried type is
+`unknown` — the value may be defined outside the judged graph — but it
+does not mask a definite mismatch among the types that are present:
+Kleene conjunction lets the rejection stand. -/
+def allSameTypesVerdict (carried : List (Option Term)) : Verdict :=
+  let present := carried.filterMap id
+  Verdict.and
+    (if carried.all Option.isSome then .accept else .unknown)
+    (match present with
+     | [] => .accept
+     | t :: rest => allVerdict (rest.map (sameTypeVerdict t)))
+
+theorem allSameTypesVerdict_mismatch {carried : List (Option Term)}
+    {t u : Term} (hu : some u ∈ carried)
+    (hfirst : (carried.filterMap id).head? = some t)
+    (hbeq : t.beq u = false) (hg : t.isGround = true)
+    (hu' : u.isGround = true) (hne : t ≠ u) :
+    allSameTypesVerdict carried = .reject := by
+  have hmem : u ∈ carried.filterMap id := by
+    simp only [List.mem_filterMap]
+    exact ⟨some u, hu, rfl⟩
+  have hne_nil : carried.filterMap id ≠ [] := by
+    intro h
+    rw [h] at hfirst
+    simp at hfirst
+  obtain ⟨x, rest, hpresent⟩ := List.exists_cons_of_ne_nil hne_nil
+  have hx : x = t := by
+    rw [hpresent] at hfirst
+    exact Option.some.inj hfirst
+  rw [hx] at hpresent
+  have hu_rest : u ∈ rest := by
+    rw [hpresent] at hmem
+    cases hmem with
+    | head => exact absurd rfl hne
+    | tail _ h => exact h
+  have hre : allVerdict (rest.map (sameTypeVerdict t)) = .reject :=
+    allVerdict_reject_of_mem
+      (List.mem_map.mpr ⟨u, hu_rest, sameTypeVerdict_mismatch hbeq hg hu'⟩)
+      rfl
+  unfold allSameTypesVerdict
+  dsimp only
+  rw [hpresent]
+  simp only [hre]
+  cases carried.all Option.isSome <;> rfl
+
+/-- Carried type of a named slot, resolved against the declared
+schema. The name must resolve to exactly one operand or result slot
+of single arity: a variadic or optional slot has no single carried
+type, an ambiguous or missing name resolves nothing, and each such
+case is `none` — unknown, never a guessed pairing. Operand types
+come from the graph's typed definitions; result types are carried
+by the operation itself. -/
+def namedSlotType? (types : List (ValueId × Term))
+    (schema : OpSchema) (op : Operation) (name : String) :
+    Option Term :=
+  let operandMatches := schema.operands.zipIdx.filter
+    (fun p => p.1.name = name)
+  let resultMatches := schema.results.zipIdx.filter
+    (fun p => p.1.name = name)
+  match operandMatches, resultMatches with
+  | [(slot, i)], [] =>
+      if slot.arity = .single then
+        (op.operands[i]?).bind (Typing.typeOf? types)
+      else none
+  | [], [(slot, i)] =>
+      if slot.arity = .single then
+        (op.results[i]?).map Prod.snd
+      else none
+  | _, _ => none
+
+/-- Agreement verdict for one recognized all-match obligation over
+named slots. Without a schema the names resolve nothing and the
+verdict is unknown. -/
+def allMatchVerdict (kind : AllMatchKind)
+    (types : List (ValueId × Term)) (schema : Option OpSchema)
+    (op : Operation) (names : List String) : Verdict :=
+  match schema with
+  | none => .unknown
+  | some s =>
+      let carried := names.map (namedSlotType? types s op)
+      match kind with
+      | .rank => Shaped.allRanksVerdict carried
+      | .elementType => Shaped.allElementsVerdict carried
+      | .shape => Shaped.allShapeEqVerdict carried
+      | .type => Shaped.allTypesVerdict carried
+
+/-- Agreement verdict over the carried types of one variadic slot
+run. The operator is evaluated on every element, so rank and shape
+kinds also carry the unary shaped-cast validity of each element —
+a single scalar element rejects even though pairwise agreement is
+vacuous; an empty run is vacuously satisfied, as upstream states.
+A missing carried type is unknown and does not mask a definite
+disagreement among the types present. -/
+def variadicRunVerdict (kind : AllMatchKind)
+    (carried : List (Option Term)) : Verdict :=
+  let agreement := match kind with
+    | .rank => Shaped.allRanksVerdict carried
+    | .elementType => Shaped.allElementsVerdict carried
+    | .shape => Shaped.allShapeEqVerdict carried
+    | .type => Shaped.allTypesVerdict carried
+  let unary := match kind with
+    | .rank => allVerdict (carried.map
+        (fun t => t.map Shaped.shapedCastVerdict |>.getD .unknown))
+    | .shape => allVerdict (carried.map
+        (fun t => t.map Shaped.shapedCastVerdict |>.getD .unknown))
+    | .elementType => .accept
+    | .type => .accept
+  Verdict.and unary agreement
+
+/-- Agreement verdict for one recognized variadic all-match
+obligation over a named variadic slot. The name must resolve to
+exactly one operand or result slot of variadic arity; a missing,
+ambiguous, or non-variadic name is unknown. Counts do not always
+determine which values the slot expands to, so the verdict
+quantifies over every feasible binding of the actual values to
+the declared slots on that side: acceptance requires every
+binding to accept, rejection every binding to reject, and a split
+is unknown. Segment attributes select one of these bindings, so
+quantifying over all of them is sound. -/
+def variadicAllMatchVerdict (kind : AllMatchKind)
+    (types : List (ValueId × Term)) (schema : Option OpSchema)
+    (op : Operation) (name : String) : Verdict :=
+  match schema with
+  | none => .unknown
+  | some s =>
+      let operandMatches := s.operands.zipIdx.filter
+        (fun p => p.1.name = name)
+      let resultMatches := s.results.zipIdx.filter
+        (fun p => p.1.name = name)
+      let isVariadic : SlotArity → Bool
+        | .variadic => true
+        | .variadicOfVariadic _ => true
+        | _ => false
+      match operandMatches, resultMatches with
+      | [(slot, i)], [] =>
+          if isVariadic slot.arity then
+            bindingsVerdict
+              (((slotRunBindings PortSlot.arity s.operands
+                  op.operands).filterMap
+                (fun runs => runs[i]?)).map
+              (fun run => variadicRunVerdict kind
+                (run.map (Typing.typeOf? types))))
+          else .unknown
+      | [], [(slot, i)] =>
+          if isVariadic slot.arity then
+            bindingsVerdict
+              (((slotRunBindings PortSlot.arity s.results
+                  op.results).filterMap
+                (fun runs => runs[i]?)).map
+              (fun run => variadicRunVerdict kind
+                (run.map (fun r => some r.2))))
+          else .unknown
+      | _, _ => .unknown
+
+/-- Parse a recorded all-match claim identity back to its kind and
+slot names. Only the exact identity interpretation records parses;
+anything else is not an all-match claim. -/
+def parseAllMatchClaimId (id : CtorId) :
+    Option (AllMatchKind × List String) :=
+  if id.dialect = "ods" then
+    if id.name.startsWith "AllRanksMatch:" then
+      some (.rank, (id.name.drop "AllRanksMatch:".length).toString.splitOn ",")
+    else if id.name.startsWith "AllElementTypesMatch:" then
+      some (.elementType,
+        (id.name.drop "AllElementTypesMatch:".length).toString.splitOn ",")
+    else if id.name.startsWith "AllShapesMatch:" then
+      some (.shape,
+        (id.name.drop "AllShapesMatch:".length).toString.splitOn ",")
+    else if id.name.startsWith "AllTypesMatch:" then
+      some (.type,
+        (id.name.drop "AllTypesMatch:".length).toString.splitOn ",")
+    else none
+  else none
+
+/-- Parse a recorded variadic all-match claim identity back to its
+kind and slot name. -/
+def parseVariadicAllMatchClaimId (id : CtorId) :
+    Option (AllMatchKind × String) :=
+  if id.dialect = "ods" then
+    if id.name.startsWith "VariadicAllRanksMatch:" then
+      some (.rank,
+        (id.name.drop "VariadicAllRanksMatch:".length).toString)
+    else if id.name.startsWith "VariadicAllElementTypesMatch:" then
+      some (.elementType,
+        (id.name.drop "VariadicAllElementTypesMatch:".length).toString)
+    else if id.name.startsWith "VariadicAllShapesMatch:" then
+      some (.shape,
+        (id.name.drop "VariadicAllShapesMatch:".length).toString)
+    else if id.name.startsWith "VariadicAllTypesMatch:" then
+      some (.type,
+        (id.name.drop "VariadicAllTypesMatch:".length).toString)
+    else none
+  else none
+
+/-- Obligations from recorded all-match claims in the mechanism
+summary, each a Kleene implication from the claim's consensus
+verdict. The summary is the authority for which named-slot
+obligations a declaration carries; duplicate claims for one
+identity combine by consensus through `traitVerdict`, never by
+order. -/
+def allMatchObligations (ctx : DeclarationContext)
+    (types : List (ValueId × Term)) (schema : Option OpSchema)
+    (op : Operation) : List Verdict :=
+  match ctx.summary? op.decl with
+  | none => []
+  | some summary =>
+      let ids := (summary.traits.filterMap
+        (fun claim =>
+          ((parseAllMatchClaimId claim.id).map
+            (fun _ => claim.id)) <|>
+          ((parseVariadicAllMatchClaimId claim.id).map
+            (fun _ => claim.id)))).foldl
+        (fun acc id => if id ∈ acc then acc else acc ++ [id]) []
+      ids.filterMap (fun id =>
+        ((parseAllMatchClaimId id).map (fun (kind, names) =>
+          Verdict.implies (ctx.traitVerdict op.decl id)
+            (allMatchVerdict kind types schema op names))) <|>
+        ((parseVariadicAllMatchClaimId id).map (fun (kind, name) =>
+          Verdict.implies (ctx.traitVerdict op.decl id)
+            (variadicAllMatchVerdict kind types schema op name))))
+
 /-- Structural trait obligations of an operation instance, each as a
 Kleene implication from the corresponding trait verdict. Isolation is
 checked per region over SSA captures; a nested isolated operation is
@@ -178,6 +455,7 @@ they take the schema when a declaration is known; without one, the
 slot-dependent part is `unknown` while a segment attribute that is
 missing or sums wrongly still rejects. -/
 def traitObligations (ctx : DeclarationContext)
+    (types : List (ValueId × Term))
     (schema : Option OpSchema) (op : Operation) : List Verdict :=
   [Verdict.implies (ctx.traitVerdict op.decl isolatedFromAboveTraitId)
      (allVerdict (op.regions.map isolatedVerdict)),
@@ -205,19 +483,57 @@ def traitObligations (ctx : DeclarationContext)
      (match schema with
       | none => .unknown
       | some s => sameVariadicVerdict (s.results.map PortSlot.arity)
-          op.results.length)]
+          op.results.length),
+   Verdict.implies (ctx.traitVerdict op.decl sameTypeOperandsTraitId)
+     (allSameTypesVerdict
+       (op.operands.map (Typing.typeOf? types))),
+   Verdict.implies
+     (ctx.traitVerdict op.decl sameOperandsAndResultTypeTraitId)
+     (Verdict.and
+       (atLeastOneVerdict op.operands.length op.results.length true)
+       (allSameTypesVerdict
+         (op.operands.map (Typing.typeOf? types) ++
+           op.results.map (fun r => some r.2)))),
+   Verdict.implies (ctx.traitVerdict op.decl sameOperandsShapeTraitId)
+     (Verdict.and
+       (atLeastOneVerdict op.operands.length op.results.length false)
+       (Shaped.allShapesVerdict
+         (op.operands.map (Typing.typeOf? types)))),
+   Verdict.implies
+     (ctx.traitVerdict op.decl sameOperandsAndResultShapeTraitId)
+     (Verdict.and
+       (atLeastOneVerdict op.operands.length op.results.length true)
+       (Shaped.allShapesVerdict
+         (op.operands.map (Typing.typeOf? types) ++
+           op.results.map (fun r => some r.2)))),
+   Verdict.implies
+     (ctx.traitVerdict op.decl sameOperandsElementTypeTraitId)
+     (Verdict.and
+       (atLeastOneVerdict op.operands.length op.results.length false)
+       (Shaped.allElementsVerdict
+         (op.operands.map (Typing.typeOf? types)))),
+   Verdict.implies
+     (ctx.traitVerdict op.decl sameOperandsAndResultElementTypeTraitId)
+     (Verdict.and
+       (atLeastOneVerdict op.operands.length op.results.length true)
+       (Shaped.allElementsVerdict
+         (op.operands.map (Typing.typeOf? types) ++
+           op.results.map (fun r => some r.2))))] ++
+  allMatchObligations ctx types schema op
 
 /-- Conjunction of the structural trait obligations. -/
 def traitObligationsVerdict (ctx : DeclarationContext)
+    (types : List (ValueId × Term))
     (schema : Option OpSchema) (op : Operation) : Verdict :=
-  allVerdict (traitObligations ctx schema op)
+  allVerdict (traitObligations ctx types schema op)
 
 /-- A known-present trait with a violated obligation rejects the
 obligation conjunction, whichever component carries the violation. -/
 theorem traitObligationsVerdict_reject_of_mem {ctx : DeclarationContext}
     {schema : Option OpSchema} {op : Operation} {v : Verdict}
-    (hmem : v ∈ traitObligations ctx schema op) (h : v = .reject) :
-    traitObligationsVerdict ctx schema op = .reject :=
+    {types : List (ValueId × Term)}
+    (hmem : v ∈ traitObligations ctx types schema op) (h : v = .reject) :
+    traitObligationsVerdict ctx types schema op = .reject :=
   allVerdict_reject_of_mem hmem h
 
 mutual
@@ -237,7 +553,7 @@ def opVerdict (ctx : DeclarationContext) (oracle : Oracle)
         | some d => Satisfaction.instanceVerdict oracle types d.schema op
       Verdict.and declared
         (Verdict.and
-          (traitObligationsVerdict ctx
+          (traitObligationsVerdict ctx types
             ((ctx.environment.lookup op.decl).map Declaration.schema) op)
           (allVerdict (op.regions.map (fun r =>
             regionVerdict ctx oracle types fuel
@@ -278,7 +594,7 @@ does not let declaration conformance or nested regions outvote them. -/
 theorem opVerdict_reject_of_obligations {ctx : DeclarationContext}
     {oracle : Oracle} {types : List (ValueId × Term)}
     {fuel : Nat} {op : Operation}
-    (h : traitObligationsVerdict ctx
+    (h : traitObligationsVerdict ctx types
       ((ctx.environment.lookup op.decl).map Declaration.schema) op =
       .reject) :
     opVerdict ctx oracle types (fuel + 1) op = .reject := by
@@ -298,7 +614,7 @@ theorem opVerdict_isolated_capture_reject {ctx : DeclarationContext}
     (htrait : ctx.traitVerdict op.decl isolatedFromAboveTraitId = .accept)
     (hr : r ∈ op.regions) (hcapture : regionCaptures r ≠ []) :
     opVerdict ctx oracle types (fuel + 1) op = .reject := by
-  have hobligation : traitObligationsVerdict ctx
+  have hobligation : traitObligationsVerdict ctx types
         ((ctx.environment.lookup op.decl).map Declaration.schema) op =
         .reject := by
     apply traitObligationsVerdict_reject_of_mem (v :=
@@ -321,7 +637,7 @@ theorem opVerdict_singleBlock_multi_reject {ctx : DeclarationContext}
     (htrait : ctx.traitVerdict op.decl singleBlockTraitId = .accept)
     (hr : r ∈ op.regions) (hblocks : r.blocks = b₁ :: b₂ :: rest) :
     opVerdict ctx oracle types (fuel + 1) op = .reject := by
-  have hobligation : traitObligationsVerdict ctx
+  have hobligation : traitObligationsVerdict ctx types
         ((ctx.environment.lookup op.decl).map Declaration.schema) op =
         .reject := by
     apply traitObligationsVerdict_reject_of_mem (v :=
@@ -346,7 +662,7 @@ theorem opVerdict_noRegionArguments_reject {ctx : DeclarationContext}
     (hr : r ∈ op.regions) (hblocks : r.blocks = entry :: rest)
     (hargs : entry.args ≠ []) :
     opVerdict ctx oracle types (fuel + 1) op = .reject := by
-  have hobligation : traitObligationsVerdict ctx
+  have hobligation : traitObligationsVerdict ctx types
         ((ctx.environment.lookup op.decl).map Declaration.schema) op =
         .reject := by
     apply traitObligationsVerdict_reject_of_mem (v :=
@@ -372,7 +688,7 @@ theorem opVerdict_segmentSizes_reject {ctx : DeclarationContext}
     (hsizes : segmentSizesVerdict op.inherentAttrs "operandSegmentSizes"
       (some schema.operands.length) op.operands.length = .reject) :
     opVerdict ctx oracle types (fuel + 1) op = .reject := by
-  have hobligation : traitObligationsVerdict ctx
+  have hobligation : traitObligationsVerdict ctx types
         ((ctx.environment.lookup op.decl).map Declaration.schema) op =
         .reject := by
     rw [hlookup]
@@ -398,7 +714,7 @@ theorem opVerdict_sameVariadicOperand_reject {ctx : DeclarationContext}
     (hbinding : sameVariadicVerdict (schema.operands.map PortSlot.arity)
       op.operands.length = .reject) :
     opVerdict ctx oracle types (fuel + 1) op = .reject := by
-  have hobligation : traitObligationsVerdict ctx
+  have hobligation : traitObligationsVerdict ctx types
         ((ctx.environment.lookup op.decl).map Declaration.schema) op =
         .reject := by
     rw [hlookup]
@@ -411,6 +727,165 @@ theorem opVerdict_sameVariadicOperand_reject {ctx : DeclarationContext}
     rw [Verdict.implies_reject_iff]
     exact ⟨htrait, hbinding⟩
   exact opVerdict_reject_of_obligations hobligation
+
+/-- A known-present same-operands-and-result-type trait whose carried
+types definitely disagree rejects the operation: registering the
+contract is backed by enforcing the obligation, not by the claim. -/
+theorem opVerdict_sameOperandsAndResultType_reject
+    {ctx : DeclarationContext}
+    {oracle : Oracle} {types : List (ValueId × Term)}
+    {fuel : Nat} {op : Operation}
+    (htrait : ctx.traitVerdict op.decl
+      sameOperandsAndResultTypeTraitId = .accept)
+    (hbad : Verdict.and
+      (atLeastOneVerdict op.operands.length op.results.length true)
+      (allSameTypesVerdict
+        (op.operands.map (Typing.typeOf? types) ++
+          op.results.map (fun r => some r.2))) = .reject) :
+    opVerdict ctx oracle types (fuel + 1) op = .reject := by
+  have hobligation : traitObligationsVerdict ctx types
+        ((ctx.environment.lookup op.decl).map Declaration.schema) op =
+        .reject := by
+    apply traitObligationsVerdict_reject_of_mem (v :=
+      Verdict.implies
+        (ctx.traitVerdict op.decl sameOperandsAndResultTypeTraitId)
+        (Verdict.and
+          (atLeastOneVerdict op.operands.length op.results.length true)
+          (allSameTypesVerdict
+            (op.operands.map (Typing.typeOf? types) ++
+              op.results.map (fun r => some r.2)))))
+      (by simp [traitObligations])
+    rw [Verdict.implies_reject_iff]
+    exact ⟨htrait, hbad⟩
+  exact opVerdict_reject_of_obligations hobligation
+
+/-- A known-present same-operands-shape trait whose carried shapes
+are definitely incompatible rejects the operation: registering the
+contract is backed by enforcing the obligation, not by the claim. -/
+theorem opVerdict_sameOperandsShape_reject
+    {ctx : DeclarationContext}
+    {oracle : Oracle} {types : List (ValueId × Term)}
+    {fuel : Nat} {op : Operation}
+    (htrait : ctx.traitVerdict op.decl
+      sameOperandsShapeTraitId = .accept)
+    (hbad : Verdict.and
+      (atLeastOneVerdict op.operands.length op.results.length false)
+      (Shaped.allShapesVerdict
+        (op.operands.map (Typing.typeOf? types))) = .reject) :
+    opVerdict ctx oracle types (fuel + 1) op = .reject := by
+  have hobligation : traitObligationsVerdict ctx types
+        ((ctx.environment.lookup op.decl).map Declaration.schema) op =
+        .reject := by
+    apply traitObligationsVerdict_reject_of_mem (v :=
+      Verdict.implies
+        (ctx.traitVerdict op.decl sameOperandsShapeTraitId)
+        (Verdict.and
+          (atLeastOneVerdict op.operands.length op.results.length false)
+          (Shaped.allShapesVerdict
+            (op.operands.map (Typing.typeOf? types)))))
+      (by simp [traitObligations])
+    rw [Verdict.implies_reject_iff]
+    exact ⟨htrait, hbad⟩
+  exact opVerdict_reject_of_obligations hobligation
+
+/-- A recorded all-match obligation whose named slots definitely
+disagree rejects the operation: recognizing the predicate trait is
+backed by enforcing it over carried types, not by the claim. -/
+theorem opVerdict_allMatch_reject
+    {ctx : DeclarationContext}
+    {oracle : Oracle} {types : List (ValueId × Term)}
+    {fuel : Nat} {op : Operation} {kind : AllMatchKind}
+    {names : List String}
+    (hmem : Verdict.implies
+        (ctx.traitVerdict op.decl (kind.claimId names))
+        (allMatchVerdict kind types
+          ((ctx.environment.lookup op.decl).map Declaration.schema)
+          op names) ∈
+      allMatchObligations ctx types
+        ((ctx.environment.lookup op.decl).map Declaration.schema) op)
+    (htrait : ctx.traitVerdict op.decl (kind.claimId names) = .accept)
+    (hbad : allMatchVerdict kind types
+        ((ctx.environment.lookup op.decl).map Declaration.schema)
+        op names = .reject) :
+    opVerdict ctx oracle types (fuel + 1) op = .reject := by
+  have hobligation : traitObligationsVerdict ctx types
+        ((ctx.environment.lookup op.decl).map Declaration.schema) op =
+        .reject := by
+    apply traitObligationsVerdict_reject_of_mem (v :=
+      Verdict.implies (ctx.traitVerdict op.decl (kind.claimId names))
+        (allMatchVerdict kind types
+          ((ctx.environment.lookup op.decl).map Declaration.schema)
+          op names))
+    · simp only [traitObligations, List.mem_append]
+      exact Or.inr hmem
+    · rw [Verdict.implies_reject_iff]
+      exact ⟨htrait, hbad⟩
+  exact opVerdict_reject_of_obligations hobligation
+
+#guard parseAllMatchClaimId
+    (AllMatchKind.claimId .rank ["source", "result"]) ==
+  some (.rank, ["source", "result"])
+
+#guard parseAllMatchClaimId ⟨"ods", "SameOperandsShape"⟩ == none
+
+#guard parseVariadicAllMatchClaimId
+    (AllMatchKind.variadicClaimId .type "args") ==
+  some (.type, "args")
+
+/- A single scalar element rejects a rank obligation: pairwise
+agreement is vacuous, but the operator casts the element. An empty
+run is vacuously satisfied. -/
+#guard variadicRunVerdict .rank
+    [some (.ctor .type ⟨"builtin", "f32"⟩ [])] == .reject
+
+#guard variadicRunVerdict .rank [] == .accept
+
+#guard variadicRunVerdict .type
+    [some (.ctor .type ⟨"builtin", "f32"⟩ []),
+     some (.ctor .type ⟨"builtin", "i32"⟩ [])] == .reject
+
+/- Two variadic slots sharing three values: some bindings put the
+mismatched pair in `args` and some do not, so the verdict is
+unknown — counts do not determine the binding, and none is
+guessed. With one variadic slot the binding is determined and the
+same mismatch rejects. -/
+private def variadicExampleSchema (slots : List PortSlot) :
+    OpSchema where
+  operands := slots
+  results := []
+  properties := []
+  inherentAttrs := []
+  regions := []
+  successors := []
+  formula := .top
+
+private def variadicExampleOp : Operation where
+  decl := ⟨"example", "op"⟩
+  operands := [0, 1, 2]
+  results := []
+  properties := []
+  inherentAttrs := []
+  discardableAttrs := []
+  successors := []
+  regions := []
+
+private def variadicExampleTypes : List (ValueId × Term) :=
+  [(0, .ctor .type ⟨"builtin", "f32"⟩ []),
+   (1, .ctor .type ⟨"builtin", "f32"⟩ []),
+   (2, .ctor .type ⟨"builtin", "i32"⟩ [])]
+
+#guard variadicAllMatchVerdict .type variadicExampleTypes
+    (some (variadicExampleSchema
+      [⟨"args", .variadic, .top⟩, ⟨"rest", .variadic, .top⟩]))
+    variadicExampleOp "args" == .unknown
+
+#guard variadicAllMatchVerdict .type variadicExampleTypes
+    (some (variadicExampleSchema [⟨"args", .variadic, .top⟩]))
+    variadicExampleOp "args" == .reject
+
+#guard variadicAllMatchVerdict .type variadicExampleTypes
+    (some (variadicExampleSchema [⟨"args", .single, .top⟩]))
+    variadicExampleOp "args" == .unknown
 
 /-- Rejected constraint satisfaction rejects the operation: conformance
 of counts and presence does not outvote a violated slot constraint. -/
@@ -449,7 +924,8 @@ theorem regionVerdict_entry_predecessor_reject {ctx : DeclarationContext}
   simp [regionVerdict, hentry, allVerdict, Verdict.and]
 
 /-- Whole-graph well-formedness: context uniqueness, structural shape,
-dominance/scope, value typing coherence, and the recursive per-region
+dominance/scope, value typing coherence, region yield/result typing,
+and the recursive per-region
 judgment, conjoined.
 `noTerminator` is the trait verdict of whatever encloses the graph body
 (a module-like container accepts; a function-like container rejects; an
@@ -461,6 +937,7 @@ def graphVerdict (ctx : DeclarationContext) (oracle : Oracle)
      Graph.structuralVerdict ctx.environment fuel g,
      Dominance.graphVerdict fuel g,
      Typing.graphVerdict g,
+     Yield.graphVerdict Yield.defaultRegistry g,
      regionVerdict ctx oracle
        (g.boundary.inputs ++ Typing.regionTypedDefs g.body)
        fuel noTerminator g.body]
@@ -475,13 +952,14 @@ theorem graphVerdict_accept {ctx : DeclarationContext}
     Graph.structuralVerdict ctx.environment fuel g = .accept ∧
     Dominance.graphVerdict fuel g = .accept ∧
     Typing.graphVerdict g = .accept ∧
+    Yield.graphVerdict Yield.defaultRegistry g = .accept ∧
     regionVerdict ctx oracle
         (g.boundary.inputs ++ Typing.regionTypedDefs g.body)
         fuel noTerminator g.body = .accept := by
   unfold graphVerdict at h
   rw [allVerdict_accept_iff] at h
   exact ⟨h _ (by simp), h _ (by simp), h _ (by simp), h _ (by simp),
-    h _ (by simp)⟩
+    h _ (by simp), h _ (by simp)⟩
 
 /-! Specification examples: unknown traits and exemption. -/
 
@@ -517,7 +995,7 @@ rejected: the operation may simply not carry `IsolatedFromAbove`. The
 same region under a known isolation trait rejects, by
 `opVerdict_isolated_capture_reject`. -/
 example :
-    traitObligationsVerdict emptyContext none
+    traitObligationsVerdict emptyContext [] none
       { exampleOp with
         regions := [⟨.ssacfg, [⟨0, [], [{ exampleOp with
           operands := [7] } ]⟩]⟩] } = .unknown := by
@@ -528,7 +1006,10 @@ example :
     SummaryRegistry.lookup, emptyContext, isolatedVerdict, regionCaptures,
     Graph.regionUses, Graph.regionDefs, Graph.blockUses, Graph.blockDefs,
     Graph.opUses, Graph.opDefs, singleBlockRegionVerdict,
-    noRegionArgumentsVerdict, exampleOp]
+    noRegionArgumentsVerdict, allSameTypesVerdict,
+    sameTypeVerdict, Typing.typeOf?, exampleOp, Shaped.allShapesVerdict,
+    Shaped.allElementsVerdict, Shaped.allVerdictOf, Shaped.pairs,
+    atLeastOneVerdict, allMatchObligations]
 
 /-- Trait identity is the ODS declaration name as interpretation records
 it, so a recorded `Terminator` claim answers the terminator question. -/
@@ -538,7 +1019,7 @@ example :
           .exact⟩]⟩,
        ⟨[⟨exampleOp.decl,
           ⟨[⟨terminatorTraitId, .accept, "OpBase.td"⟩], [],
-            .unknown "example", .unknown⟩, "example"⟩]⟩⟩
+            .unknown "example", .unknown, []⟩, "example"⟩]⟩⟩
     ctx.traitVerdict exampleOp.decl terminatorTraitId = .accept := by
   simp [DeclarationContext.traitVerdict, DeclarationContext.summary?,
     Environment.lookup, SummaryRegistry.lookup,
@@ -555,6 +1036,10 @@ example :
 #print axioms opVerdict_sameVariadicOperand_reject
 #print axioms opVerdict_reject_of_satisfaction
 #print axioms regionVerdict_entry_predecessor_reject
+#print axioms allSameTypesVerdict_mismatch
+#print axioms opVerdict_sameOperandsAndResultType_reject
+#print axioms opVerdict_sameOperandsShape_reject
+#print axioms opVerdict_allMatch_reject
 #print axioms graphVerdict_accept
 
 end WellFormed

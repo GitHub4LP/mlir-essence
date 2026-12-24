@@ -116,7 +116,7 @@ structure TraitClaim where
   id : CtorId
   verdict : Verdict
   provenance : String
-deriving Repr
+deriving DecidableEq, Repr
 
 /-- Memory-effect kinds. Speculatability is orthogonal and recorded
 separately; absence of memory effects does not imply absence of UB. -/
@@ -195,14 +195,31 @@ theorem merge_noMemoryEffect_accept_iff {a b : EffectSummary} :
 
 end EffectSummary
 
+/-- A per-value effect: an effect attached by an ODS argument/result
+decorator (`Arg<..., [MemRead]>`, `SideEffectInterfaceBase.td` at the
+pinned snapshot) to one declared slot. `isResult` distinguishes the
+result channel from the operand channel; `slot` is the declared slot
+index within that channel, so a variadic slot's effect covers the
+slot, not one instance element. -/
+structure ValueEffect where
+  isResult : Bool
+  slot : Nat
+  effect : Effect
+deriving DecidableEq, Repr
+
 /-- The mechanism summary of a declaration: trait and interface claims,
-effect summary, and speculatability. Kept apart from `OpSchema` so that
-principal-formula exactness and mechanism exactness are judged separately. -/
+effect summary, per-value decorator effects, and speculatability. Kept
+apart from `OpSchema` so that principal-formula exactness and mechanism
+exactness are judged separately. `valueEffects` records definite
+per-slot contributions; it does not by itself determine the total
+`effects`, which may stay unknown when no declaration bounds the
+remaining effect channels. -/
 structure MechanismSummary where
   traits : List TraitClaim
   interfaces : List InterfaceClaim
   effects : EffectSummary
   speculatable : Verdict
+  valueEffects : List ValueEffect := []
 deriving Repr
 
 namespace MechanismSummary
@@ -352,6 +369,66 @@ theorem pureVerdict_unknown_effects_ne_accept {s : MechanismSummary}
   intro hacc
   rw [pureVerdict_accept_iff, h] at hacc
   cases hacc.2
+
+/-- Recorded per-slot decorator effects for one declared slot. -/
+def slotEffects (s : MechanismSummary) (isResult : Bool) (slot : Nat) :
+    List Effect :=
+  (s.valueEffects.filter
+    (fun ve => ve.isResult == isResult && ve.slot == slot)).map
+    ValueEffect.effect
+
+/-- Verdict for "this slot carries an effect of this kind". A recorded
+decorator effect accepts even when the total effect summary is
+unknown: presence is definite. Absence rejects only when the total
+summary is known and no decorator records the kind on the slot;
+otherwise absence is unknown, never inferred from an unbounded
+summary. -/
+def slotEffectVerdict (s : MechanismSummary) (isResult : Bool)
+    (slot : Nat) (kind : EffectKind) : Verdict :=
+  if (s.slotEffects isResult slot).any (fun e => e.kind == kind) then
+    .accept
+  else
+    match s.effects with
+    | .known _ => .reject
+    | .unknown _ => .unknown
+
+theorem slotEffectVerdict_accept_of_mem {s : MechanismSummary}
+    {isResult : Bool} {slot : Nat} {e : Effect}
+    (h : ⟨isResult, slot, e⟩ ∈ s.valueEffects) :
+    s.slotEffectVerdict isResult slot e.kind = .accept := by
+  unfold slotEffectVerdict
+  have hmem : e ∈ s.slotEffects isResult slot := by
+    unfold slotEffects
+    exact List.mem_map.mpr ⟨⟨isResult, slot, e⟩,
+      List.mem_filter.mpr ⟨h, by simp⟩, rfl⟩
+  have : (s.slotEffects isResult slot).any
+      (fun x => x.kind == e.kind) = true :=
+    List.any_eq_true.mpr ⟨e, hmem, by simp⟩
+  rw [if_pos this]
+
+theorem slotEffectVerdict_unknown_of_unknown_effects
+    {s : MechanismSummary} {isResult : Bool} {slot : Nat}
+    {kind : EffectKind} {reason : String}
+    (h : s.effects = .unknown reason)
+    (habs : ¬ (s.slotEffects isResult slot).any
+      (fun e => e.kind == kind)) :
+    s.slotEffectVerdict isResult slot kind = .unknown := by
+  unfold slotEffectVerdict
+  rw [if_neg (by simpa using habs), h]
+
+/-- A recorded decorator effect blocks accepted purity through the
+total summary only when interpretation merged it there; the per-slot
+record alone does not manufacture a total. The merge obligation is
+stated in `Essence.Interpret`. -/
+theorem slotEffectVerdict_reject_of_known_absent
+    {s : MechanismSummary} {isResult : Bool} {slot : Nat}
+    {kind : EffectKind} {effects : List Effect}
+    (h : s.effects = .known effects)
+    (habs : ¬ (s.slotEffects isResult slot).any
+      (fun e => e.kind == kind)) :
+    s.slotEffectVerdict isResult slot kind = .reject := by
+  unfold slotEffectVerdict
+  rw [if_neg (by simpa using habs), h]
 
 end MechanismSummary
 

@@ -95,7 +95,14 @@ def worker(td_root: str, rel: str, names: list[str]) -> int:
              if base in classes and rec.is_sub_class_of(base)),
             "unclassified",
         )
-        evidence = {"resolved": True, "supers": supers, "category": category}
+        evidence = {"resolved": True, "supers": supers, "category": category,
+                    "isOp": "Op" in classes and rec.is_sub_class_of("Op"),
+                    "isType": "TypeDef" in classes
+                    and rec.is_sub_class_of("TypeDef"),
+                    "isAttr": "AttrDef" in classes
+                    and rec.is_sub_class_of("AttrDef"),
+                    "isEnum": "EnumInfo" in classes
+                    and rec.is_sub_class_of("EnumInfo")}
 
         present = set(rec.get_values())
 
@@ -128,6 +135,14 @@ def worker(td_root: str, rel: str, names: list[str]) -> int:
         evidence["opName"] = string_field("opName")
         evidence["mnemonic"] = string_field("mnemonic")
         evidence["name"] = string_field("name")
+        # Type/attribute identity is the typeName/attrName field: the
+        # mnemonic field alone is unset for definitions that override
+        # the computed name (builtin types), and identity must not
+        # depend on which spelling a dialect chose.
+        evidence["typeName"] = string_field("typeName")
+        evidence["attrName"] = string_field("attrName")
+        evidence["className"] = string_field("className")
+        evidence["cppNamespace"] = string_field("cppNamespace")
         evidence["hooks"] = [
             h for h in HOOK_FIELDS
             if h in present and rec.get_value_as_bit(h)]
@@ -197,8 +212,14 @@ def classify(entry: dict, evidence: dict | None) -> dict:
         return {**ledger, "classification": "fallback",
                 "reasons": ["scope-decision-needed"], "identity": None}
     if entry["category"] == "diagnostic":
+        # Hook assignment entry: owner def and bit are recorded so the
+        # hook registry can reconcile against assignments; identity
+        # stays unresolved here because the owner may be a base class
+        # rather than the operation that inherits the bit.
         return {**ledger, "classification": "opaque-boundary",
-                "reasons": [f"hook:{entry['base']}"], "identity": None}
+                "reasons": [f"hook:{entry['base']}"], "identity": None,
+                "owner": entry["id"].rsplit(".", 1)[0],
+                "hookBit": entry["base"]}
     if not evidence or not evidence.get("resolved"):
         return {**ledger, "classification": "fallback",
                 "reasons": [(evidence or {}).get("reason", "unresolved")],
@@ -209,7 +230,14 @@ def classify(entry: dict, evidence: dict | None) -> dict:
         reasons.append("no-known-ods-superclass")
     identity = None
     local = evidence.get("opName") or evidence.get("mnemonic")
-    if evidence.get("dialect") and local:
+    if evidence.get("typeName") and "." in evidence["typeName"]:
+        identity = evidence["typeName"]
+    elif evidence.get("attrName") and "." in evidence["attrName"]:
+        identity = evidence["attrName"]
+    elif evidence.get("isEnum") and evidence.get("cppNamespace") \
+            and evidence.get("className"):
+        identity = f"{evidence['cppNamespace']}.{evidence['className']}"
+    elif evidence.get("dialect") and local:
         identity = f"{evidence['dialect']}.{local}"
     elif evidence["category"] == "registry" and evidence.get("name"):
         identity = evidence["name"]
@@ -229,6 +257,11 @@ def classify(entry: dict, evidence: dict | None) -> dict:
         reasons.append("anonymous-constraint-leaf")
     reasons = sorted(set(reasons))
     return {**ledger, "identity": identity,
+            "hooks": evidence["hooks"],
+            "isOp": bool(evidence.get("isOp")),
+            "isType": bool(evidence.get("isType")),
+            "isAttr": bool(evidence.get("isAttr")),
+            "isEnum": bool(evidence.get("isEnum")),
             "classification": "exact" if not reasons else "opaque-boundary",
             "reasons": reasons}
 

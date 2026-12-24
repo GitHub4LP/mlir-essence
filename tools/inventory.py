@@ -65,6 +65,7 @@ HOOKS = (
 )
 
 DEF_RE = re.compile(r"^def\s+([A-Za-z0-9_]+)\s*:\s*([A-Za-z0-9_]+)", re.M)
+CLASS_RE = re.compile(r"^class\s+([A-Za-z0-9_]+)", re.M)
 HOOK_RE = re.compile(r"let\s+(" + "|".join(HOOKS) + r")\s*=\s*([01])\s*;")
 
 
@@ -82,10 +83,16 @@ def scan(root: Path) -> list[dict]:
                     "source": rel,
                 }
             )
-        # Hook assignments belong to the enclosing def; attribute each hook
-        # to the nearest preceding def in the same file. A hook with no
-        # preceding def is inventoried unattributed, not dropped.
-        defs = [(m.start(), m.group(1)) for m in DEF_RE.finditer(text)]
+        # Hook assignments belong to the enclosing def or class;
+        # attribute each hook to the nearest preceding def or class in
+        # the same file. A class-body assignment is inherited by the
+        # operations derived from it, so naming the class as owner is
+        # what lets reconciliation distinguish inheritance from a
+        # missing bit. A hook with no preceding def or class is
+        # inventoried unattributed, not dropped.
+        defs = sorted(
+            [(m.start(), m.group(1)) for m in DEF_RE.finditer(text)]
+            + [(m.start(), m.group(1)) for m in CLASS_RE.finditer(text)])
         for m in HOOK_RE.finditer(text):
             owner = None
             for pos, name in defs:

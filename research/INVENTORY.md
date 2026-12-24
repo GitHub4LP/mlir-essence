@@ -50,6 +50,23 @@ directory alone is not the interface inventory.
 - Documentation, ODS declarations, and C++ verifier behavior diverge; each
   divergence is an unknown-ledger entry, not a modeling choice to hide.
 
+## Mechanism ledger
+
+`research/mechanisms.json` is the mechanism-level ledger: curated entries
+for IR core, ODS, interfaces, transformation, pass, syntax/bytecode, and
+registry mechanisms, plus a disposition for every mechanically enumerated
+surface of the pinned tree (top-level mechanism documents, dialect
+directories, interface `.td` families, transform headers, conversion
+directories, ODS TableGen headers). Each entry is classified `modeled`,
+`opaque-boundary`, `fallback`, `out-of-scope`, or `decision-needed`;
+`modeled` requires a counterpart and every other class a recorded reason.
+`tools/mechanisms.py` enumerates the surfaces from the pinned tree and
+computes silent drops and phantom entries as the difference against the
+ledger. `decision-needed` entries are accounted but unresolved: the
+reconciliation verdict is `unknown` while any remain, and no tool
+resolves them. Enumeration reaches directory/file surfaces of the sparse
+checkout only; the gaps below remain unread scope.
+
 ## Ledger entry format
 
 Each inventory entry records: upstream snapshot; source file and declaration

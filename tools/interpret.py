@@ -29,7 +29,17 @@ individual files or field accesses; a failing file degrades to a
 recorded error entry, never a silent omission.
 
 Usage:
-  interpret.py <td-root> <relative .td path>... [--out schemas.json]
+  interpret.py <td-root> <relative .td path>... [--batch] [--out schemas.json]
+  interpret.py <td-root> <relative .td path>... --terms [--out terms.json]
+
+With `--terms`, type/attribute/enum declarations compile to the raw data
+consumed by `Essence.interpretTermDecl` / `Essence.interpretEnumDecl`
+instead of op schemas, under the same reason discipline.
+
+With `--batch`, all ops of one file compile in a single subprocess; if
+that aborts, the file falls back to per-op isolation so only the
+offending op degrades. Batch is the breadth path; per-op is the audit
+path. Both must produce the same entries.
 """
 
 import json
@@ -48,14 +58,23 @@ REGISTERED_TRAITS = {
     "NoRegionArguments", "AttrSizedOperandSegments",
     "AttrSizedResultSegments", "SameVariadicOperandSize",
     "SameVariadicResultSize", "Commutative", "Idempotent", "Involution",
-    "ConstantLike", "AlwaysSpeculatableImplTrait",
+    "ConstantLike", "AlwaysSpeculatableImplTrait", "HasOnlyGraphRegion",
+    "SameTypeOperands", "SameOperandsAndResultType",
+    "SameOperandsShape", "SameOperandsAndResultShape",
+    "SameOperandsElementType", "SameOperandsAndResultElementType",
 }
 # Registered as opaque contracts: the boundary is recorded with an
 # explicit unknown summary contribution, and classification downgrades.
 OPAQUE_TRAITS = {"RecursivelySpeculatableImplTrait", "RecursiveMemoryEffects"}
 # Mirror of Essence.coreInterfaceRegistry.
 REGISTERED_INTERFACES = {"ConditionallySpeculatable",
-                         "MemoryEffectOpInterface"}
+                         "MemoryEffectOpInterface",
+                         "AlignmentAttrOpInterface",
+                         "BranchOpInterface", "CastOpInterface",
+                         "RegionBranchOpInterface",
+                         "RegionBranchTerminatorOpInterface",
+                         "InParallelOpInterface", "CallOpInterface",
+                         "CallableOpInterface"}
 
 HOOK_FIELDS = (
     "hasVerifier", "hasRegionVerifier", "hasFolder", "hasCanonicalizer",
@@ -160,6 +179,81 @@ def block_count_of(tree: dict) -> dict | None:
     kind = {"OrMore": "atLeast", "OrLess": "atMost",
             None: "exactly"}[match.group(1)]
     return {"kind": kind, "blocks": int(match.group(2))}
+
+
+# Mirror of Essence.parseAllMatch / parseVariadicAllMatch: the
+# exact CPred text ODS emits for the All*Match traits over named
+# slots and the VariadicAll*Match traits over one variadic slot.
+# Recognition is reconstruction from the slot names at operator
+# occurrences; a look-alike leaf stays opaque. Trait position only:
+# the kernel does not recognize this family in slot constraints.
+# AllTypeIDsMatch is not recognized on either side.
+_ALL_MATCH_OPERATORS = {
+    "AllRanksMatch": (
+        "::llvm::cast<::mlir::ShapedType>($",
+        lambda name: "::llvm::cast<::mlir::ShapedType>($" + name +
+        ".getType()).getRank()"),
+    "AllElementTypesMatch": (
+        "getElementTypeOrSelf($",
+        lambda name: "getElementTypeOrSelf($" + name + ")"),
+    "AllShapesMatch": (
+        "::llvm::cast<::mlir::ShapedType>($",
+        lambda name: "::llvm::cast<::mlir::ShapedType>($" + name +
+        ".getType()).getShape()"),
+    "AllTypesMatch": (
+        "$",
+        lambda name: "$" + name + ".getType()"),
+}
+
+_VARIADIC_ALL_MATCH_OPERATORS = {
+    "VariadicAllRanksMatch":
+        "::llvm::cast<::mlir::ShapedType>(v.getType()).getRank()",
+    "VariadicAllElementTypesMatch": "getElementTypeOrSelf(v)",
+    "VariadicAllShapesMatch":
+        "::llvm::cast<::mlir::ShapedType>(v.getType()).getShape()",
+    "VariadicAllTypesMatch": "v.getType()",
+}
+
+
+def all_match_of(code: str) -> tuple[str, list[str]] | None:
+    for trait, (marker, operator) in _ALL_MATCH_OPERATORS.items():
+        names: list[str] = []
+        for segment in code.split(marker)[1:]:
+            name = ""
+            for char in segment:
+                if char.isalnum() or char == "_":
+                    name += char
+                else:
+                    break
+            if name not in names:
+                names.append(name)
+        if len(names) < 2 or not all(names):
+            continue
+        chain = "(" + operator(names[0]) + ")"
+        for name in names[1:]:
+            chain += " == (" + operator(name) + ") && (" + \
+                operator(name) + ")"
+        if code == "(" + chain + " == (" + operator(names[0]) + "))":
+            return trait, names
+    marker = "::llvm::map_range($"
+    names = []
+    for segment in code.split(marker)[1:]:
+        name = ""
+        for char in segment:
+            if char.isalnum() or char == "_":
+                name += char
+            else:
+                break
+        names.append(name)
+    if len(names) == 1 and names[0]:
+        for trait, operator in _VARIADIC_ALL_MATCH_OPERATORS.items():
+            text = ("(::llvm::all_equal(::llvm::map_range($" +
+                    names[0] +
+                    ", [](::mlir::Value v) { return " + operator +
+                    "; })))")
+            if code == text:
+                return trait, names
+    return None
 
 
 def arity_of(named) -> str:
@@ -267,18 +361,28 @@ def classify_trait(trait) -> tuple[dict, list[str]]:
                 "namespace": namespace, "hasVerify": has_verify,
                 "extraClassOf": conditional}, reasons
     if "PredOpTrait" in supers or "PredTrait" in supers:
-        reasons = []
+        # The predicate tree is raw declaration data, not only a reason
+        # source: the kernel compiles it into the schema formula.
+        tree = {"kind": "cPred", "code": tname}
+        reasons = [f"cpred-leaf:{tname}"]
         if "predicate" in values:
             try:
-                reasons = pred_reasons(tname, pred_tree(
-                    trait.get_value_as_def("predicate")))
+                tree = pred_tree(trait.get_value_as_def("predicate"))
+                reasons = pred_reasons(tname, tree)
+                if tree["kind"] == "cPred" and \
+                        all_match_of(tree["code"]) is not None:
+                    reasons = []
             except Exception:
-                reasons = [f"cpred-leaf:{tname}"]
-        return {"kind": "pred", "name": tname}, reasons
+                pass
+        return {"kind": "pred", "name": tname, "pred": tree}, reasons
     if "ParamNativeOpTrait" in supers or "ParamNativeTrait" in supers:
+        params = str(trait.get_value("trait")).strip() \
+            if "trait" in values else ""
         if tname in REGISTERED_TRAITS:
-            return {"kind": "paramNative", "name": tname}, []
-        return {"kind": "paramNative", "name": tname}, \
+            return {"kind": "paramNative", "name": tname,
+                    "params": params}, []
+        return {"kind": "paramNative", "name": tname,
+                "params": params}, \
             [f"param-native-trait-contract:{tname}"]
     if "GenInternalOpTrait" in supers or "GenInternalTrait" in supers:
         if tname in REGISTERED_TRAITS:
@@ -295,6 +399,366 @@ def classify_trait(trait) -> tuple[dict, list[str]]:
             [f"native-trait-contract:{tname}"]
     return {"kind": "other", "name": tname}, \
         [f"unclassified-trait:{tname}"]
+
+
+
+# Mirror of Essence.classifyParamType: explicit small vocabulary, every
+# other C++ type string is an opaque parameter sort.
+_EXACT_CPP_TYPES = {
+    "Type", "::mlir::Type", "mlir::Type",
+    "Attribute", "::mlir::Attribute", "mlir::Attribute",
+    "bool", "::llvm::StringRef", "StringRef", "std::string",
+    "int", "unsigned", "int8_t", "int16_t", "int32_t", "int64_t",
+    "uint8_t", "uint16_t", "uint32_t", "uint64_t",
+}
+_LIST_WRAPPERS = ("::llvm::ArrayRef<", "ArrayRef<",
+                  "::llvm::SmallVector<", "SmallVector<", "std::vector<")
+
+
+def param_sort_exact(cpp: str, fuel: int = 8) -> bool:
+    if cpp in _EXACT_CPP_TYPES:
+        return True
+    if fuel == 0:
+        return False
+    for wrapper in _LIST_WRAPPERS:
+        if cpp.startswith(wrapper) and cpp.endswith(">"):
+            return param_sort_exact(cpp[len(wrapper):-1], fuel - 1)
+    return False
+
+
+def classify_term_trait(trait) -> tuple[dict, list[str]]:
+    """Trait in type/attribute position, mirroring
+    Essence.compileTermTrait: no contract registry covers these traits,
+    so native/interface claims downgrade by name."""
+    supers = [s.get_name() for s in trait.get_super_classes()]
+    tname = trait.get_name()
+    values = trait.get_values()
+    if "TraitList" in supers and "traits" in values:
+        members, reasons = [], []
+        for member in trait.get_value_as_list_of_defs("traits"):
+            entry, rs = classify_term_trait(member)
+            members.append(entry)
+            reasons += rs
+        return {"kind": "traitList", "name": tname,
+                "members": members}, reasons
+    if "InterfaceTrait" in supers:
+        iname = str(trait.get_value("cppInterfaceName")).strip() \
+            if "cppInterfaceName" in values else tname
+        if not iname or iname == "?":
+            iname = tname
+        has_verify = "verify" in values and \
+            str(trait.get_value("verify")).strip() not in ("", "?")
+        conditional = "extraClassOf" in values and \
+            str(trait.get_value("extraClassOf")).strip() not in ("", "?")
+        reasons = [f"interface-contract-unregistered:{iname}"]
+        if has_verify:
+            reasons.append(f"interface-verify-opaque:{iname}")
+        if conditional:
+            reasons.append(f"interface-membership-conditional:{iname}")
+        return {"kind": "interfaceTrait", "name": iname,
+                "hasVerify": has_verify,
+                "extraClassOf": conditional}, reasons
+    if "PredTrait" in supers:
+        reasons = []
+        if "predicate" in values:
+            try:
+                reasons = pred_reasons(tname, pred_tree(
+                    trait.get_value_as_def("predicate")))
+            except Exception:
+                reasons = [f"cpred-leaf:{tname}"]
+        return {"kind": "pred", "name": tname}, reasons
+    if "ParamNativeTrait" in supers:
+        return {"kind": "paramNative", "name": tname}, \
+            [f"param-native-trait-contract:{tname}"]
+    if "GenInternalTrait" in supers:
+        return {"kind": "genInternal", "name": tname}, \
+            [f"gen-internal-trait-contract:{tname}"]
+    if "NativeTrait" in supers:
+        return {"kind": "native", "name": tname}, \
+            [f"native-trait-contract:{tname}"]
+    return {"kind": "other", "name": tname}, \
+        [f"unclassified-trait:{tname}"]
+
+
+def parse_parameter_dag(text: str) -> list[tuple[str, str]]:
+    """Split an ODS parameters dag into (element, name) pairs. The dag
+    binding exposes only its printed form; elements are C++ type strings
+    or parameter-def names, each optionally named `:$name`."""
+    inner = text.strip()
+    if inner.startswith("(ins"):
+        inner = inner[len("(ins"):].rstrip()
+        if inner.endswith(")"):
+            inner = inner[:-1]
+    parts, depth, quoted, current = [], 0, False, ""
+    for ch in inner:
+        if quoted:
+            current += ch
+            if ch == '"':
+                quoted = False
+        elif ch == '"':
+            quoted = True
+            current += ch
+        elif ch in "<([":
+            depth += 1
+            current += ch
+        elif ch in ">)]":
+            depth -= 1
+            current += ch
+        elif ch == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += ch
+    if current.strip():
+        parts.append(current)
+    out = []
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if ":$" in part:
+            element, name = part.rsplit(":$", 1)
+            out.append((element.strip(), name.strip()))
+        else:
+            out.append((part, ""))
+    return out
+
+
+def term_param_of(element: str, name: str) -> tuple[dict, list[str]]:
+    reasons = []
+    if element.startswith('"') and element.endswith('"'):
+        cpp_type, default, hooks = element[1:-1], None, []
+    else:
+        record = _DEFS.get(element) if hasattr(_DEFS, "get") else \
+            (_DEFS[element] if element in _DEFS else None)
+        if record is None:
+            return {"name": name, "cppType": element,
+                    "defaultValue": None, "hooks": []}, \
+                [f"parameter-def-unresolved:{name}:{element}"]
+        values = record.get_values()
+        cpp_type = str(record.get_value("cppType")).strip() \
+            if "cppType" in values else element
+        default = str(record.get_value("defaultValue")).strip() \
+            if "defaultValue" in values else ""
+        default = default if default not in ("", "?") else None
+        hooks = [h for h in ("allocator", "comparator", "parser",
+                             "printer")
+                 if h in values
+                 and str(record.get_value(h)).strip() not in ("", "?")]
+    if not param_sort_exact(cpp_type):
+        reasons.append(f"parameter-sort-opaque:{name}:{cpp_type}")
+    if default is not None:
+        reasons.append(f"parameter-default-opaque:{name}")
+    reasons += [f"parameter-hook:{name}:{h}" for h in hooks]
+    return {"name": name, "cppType": cpp_type,
+            "defaultValue": default, "hooks": hooks}, reasons
+
+
+TERM_HOOK_FIELDS = ("assemblyFormat", "extraClassDeclaration",
+                    "extraClassDefinition", "builders")
+
+
+def term_decl_of(rec, sort: str, rel: str) -> dict:
+    values = set(rec.get_values())
+    reasons: list[str] = []
+    identity_field = "typeName" if sort == "type" else "attrName"
+    identity = rec.get_value_as_optional_string(identity_field) \
+        if identity_field in values else None
+    dialect = mnemonic = None
+    if identity and "." in identity:
+        dialect, mnemonic = identity.split(".", 1)
+    if not dialect or not mnemonic:
+        reasons.append("identity-not-dialect-qualified")
+    base = str(rec.get_value("cppBaseClassName")).strip() \
+        if "cppBaseClassName" in values else ""
+    if base not in ("::mlir::Type", "::mlir::Attribute"):
+        reasons.append(f"base-class-opaque:{base}")
+    params = []
+    dag = str(rec.get_value("parameters")) if "parameters" in values \
+        else "(ins)"
+    for element, name in parse_parameter_dag(dag):
+        param, rs = term_param_of(element, name)
+        params.append(param)
+        reasons += rs
+    traits = []
+    if "traits" in values:
+        for trait in rec.get_value_as_list_of_defs("traits"):
+            entry, rs = classify_term_trait(trait)
+            traits.append(entry)
+            reasons += rs
+    hooks = []
+    for fname in TERM_HOOK_FIELDS:
+        if fname in values and \
+                str(rec.get_value(fname)).strip() not in ("", "?", "[]"):
+            hooks.append(fname)
+    for fname, want in (("hasCustomAssemblyFormat", "1"),
+                        ("genVerifyDecl", "1"),
+                        ("skipDefaultBuilders", "1"),
+                        ("genStorageClass", "0"),
+                        ("hasStorageCustomConstructor", "1")):
+        if fname in values and \
+                str(rec.get_value(fname)).strip() == want:
+            hooks.append(fname)
+    reasons += [f"hook:{h}" for h in hooks]
+    return {
+        "sort": sort, "dialect": dialect, "mnemonic": mnemonic,
+        "identity": identity,
+        "cppClassName": rec.get_value_as_optional_string("cppClassName")
+        if "cppClassName" in values else None,
+        "baseCppClass": base, "params": params, "traits": traits,
+        "hooks": hooks, "provenance": rel,
+        "classification": "exact" if not reasons else "opaque-boundary",
+        "reasons": sorted(set(reasons)),
+    }
+
+
+def enum_decl_of(rec, rel: str) -> dict:
+    values = set(rec.get_values())
+    cases = []
+    if "enumerants" in values:
+        for case in rec.get_value_as_list_of_defs("enumerants"):
+            cvals = set(case.get_values())
+            cases.append({
+                "symbol": case.get_value_as_optional_string("symbol")
+                if "symbol" in cvals else case.get_name(),
+                "value": int(str(case.get_value("value")).strip())
+                if "value" in cvals else None,
+                "str": case.get_value_as_optional_string("str")
+                if "str" in cvals else None,
+                "width": int(str(case.get_value("width")).strip())
+                if "width" in cvals else None,
+            })
+    bitwidth = int(str(rec.get_value("bitwidth")).strip()) \
+        if "bitwidth" in values else None
+    supers = [s.get_name() for s in rec.get_super_classes()]
+    hooks = [h for h in ("parameterParser", "parameterPrinter")
+             if h in values
+             and str(rec.get_value(h)).strip() not in ("", "?")]
+    reasons = [f"hook:{h}" for h in hooks]
+    if not cases:
+        reasons.append("enum-no-cases")
+    if len({c["symbol"] for c in cases}) != len(cases):
+        reasons.append("enum-duplicate-symbol")
+    if len({c["str"] for c in cases}) != len(cases):
+        reasons.append("enum-duplicate-string-form")
+    if any(c["width"] != bitwidth for c in cases):
+        reasons.append("enum-case-width-mismatch")
+    namespace = rec.get_value_as_optional_string("cppNamespace") \
+        if "cppNamespace" in values else None
+    class_name = rec.get_value_as_optional_string("className") \
+        if "className" in values else None
+    return {
+        "name": class_name, "cppNamespace": namespace,
+        "identity": f"{namespace}.{class_name}"
+        if namespace and class_name else None,
+        "bitwidth": bitwidth,
+        "bitEnum": "BitEnumBase" in supers,
+        "cases": cases, "hooks": hooks, "provenance": rel,
+        "classification": "exact" if not reasons else "opaque-boundary",
+        "reasons": sorted(set(reasons)),
+    }
+
+
+def terms_worker(td_root: str, rel: str, only: str | None = None) -> int:
+    import eudsl_tblgen as tblgen
+
+    keeper = tblgen.RecordKeeper()
+    keeper.parse_td(str(Path(td_root) / rel), [td_root])
+    defs = keeper.get_defs()
+    _DEFS.update(defs)
+    classes = keeper.get_classes()
+
+    def kind_of(rec):
+        for base, sort in (("TypeDef", "type"), ("AttrDef", "attr")):
+            if base in classes and rec.is_sub_class_of(base):
+                return sort
+        if "EnumInfo" in classes and rec.is_sub_class_of("EnumInfo"):
+            return "enum"
+        return None
+
+    if only == "--list":
+        print(json.dumps(sorted(
+            name for name in defs if kind_of(defs[name]))), flush=True)
+        os._exit(0)
+    term_decls, enums = [], []
+    for name in sorted(defs):
+        if only is not None and name != only:
+            continue
+        kind = kind_of(defs[name])
+        if kind in ("type", "attr"):
+            term_decls.append(term_decl_of(defs[name], kind, rel))
+        elif kind == "enum":
+            enums.append(enum_decl_of(defs[name], rel))
+    print(json.dumps({"termDecls": term_decls, "enums": enums}),
+          flush=True)
+    os._exit(0)
+
+
+def _trait_names(entries: list[dict]) -> set[str]:
+    """All trait names in classified entries, recursing into trait
+    lists. Mirrors the kernel contract lookup over compiled traits."""
+    names = set()
+    for entry in entries:
+        names.add(entry["name"])
+        names |= _trait_names(entry.get("members", []))
+    return names
+
+
+_EFFECT_SUFFIXES = {"Allocate", "Free", "Read", "Write"}
+
+
+def decorators_of(rec, operand_names: list[str],
+                  result_names: list[str]) -> tuple[list[dict], list[str]]:
+    """Per-value argument/result decorators from the `arguments` /
+    `results` dags. The eudsl `Operator.get_arg_decorators` binding
+    returns an unbound iterator type, so decorators are read from the
+    dag's `Arg`/`Res` records (`decorators` field, `OpBase.td` at the
+    pinned snapshot) and aligned to declared slots by name. A
+    decorator that is not a kernel-vocabulary memory effect, carries
+    opaque parameters, or cannot be aligned to a declared operand or
+    result slot is unresolved by name, mirroring
+    `Essence.RawDecorator.unresolved`; it is never dropped."""
+    entries: list[dict] = []
+    reasons: list[str] = []
+    values = rec.get_values()
+    for field, names, is_result in (("arguments", operand_names, False),
+                                    ("results", result_names, True)):
+        if field not in values:
+            continue
+        dag = rec.get_value(field).get_value()
+        for i in range(dag.get_num_args()):
+            arg_name = dag.get_arg_name_str(i)
+            try:
+                var = dag.get_arg(i).get_def()
+                decs = var.get_value("decorators").get_value()
+            except Exception:
+                continue
+            for j in range(decs.size()):
+                drec = decs.get_element(j).get_def()
+                dname = drec.get_name()
+                dvals = drec.get_values()
+                effect = str(drec.get_value("effect")) \
+                    if "effect" in dvals else ""
+                suffix = effect.rsplit("::", 1)[-1]
+                params = str(drec.get_value("parameters")).strip() \
+                    if "parameters" in dvals else ""
+                if arg_name not in names or suffix not in _EFFECT_SUFFIXES \
+                        or params not in ("", "?"):
+                    entries.append({"unresolved": dname})
+                    reasons.append(f"decorator-unresolved:{dname}")
+                    continue
+                entries.append({
+                    "isResult": is_result,
+                    "slot": names.index(arg_name),
+                    "effect": effect,
+                    "resource": str(drec.get_value("resource"))
+                    if "resource" in dvals else "",
+                    "stage": str(drec.get_value("stage"))
+                    if "stage" in dvals else "0",
+                    "fullEffect": str(drec.get_value("effectOnFullRegion"))
+                    if "effectOnFullRegion" in dvals else "0",
+                })
+    return entries, reasons
 
 
 def worker(td_root: str, rel: str, only: str | None = None) -> int:
@@ -380,6 +844,19 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
                 "presence": presence,
                 "constraint": {"name": attr.get_def_name(), "pred": tree},
             })
+        traits = []
+        present = set(rec.get_values())
+        if "traits" in present:
+            for trait in rec.get_value_as_list_of_defs("traits"):
+                entry, rs = classify_trait(trait)
+                traits.append(entry)
+                reasons += rs
+        # Region kind is supplied only by a registered contract that
+        # determines it (`HasOnlyGraphRegion`); absence determines
+        # nothing, since RegionKindInterface may be implemented in
+        # C++ without an ODS declaration.
+        region_kind = ("graph" if "HasOnlyGraphRegion"
+                       in _trait_names(traits) else None)
         regions = []
         for i in range(op.get_num_regions()):
             named = op.get_region(i)
@@ -387,6 +864,7 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
             bound = block_count_of(tree)
             regions.append({
                 "name": named.name,
+                "kind": region_kind,
                 "arity": "variadic" if named.is_variadic() else "single",
                 "blockCount": bound,
                 "constraint": {"name": named.constraint.get_def_name(),
@@ -398,7 +876,8 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
                 if named.constraint.get_def_name().startswith(
                         "anonymous_"):
                     reasons.append(f"anonymous-constraint:{named.name}")
-            reasons.append(f"region-kind-unregistered:{named.name}")
+            if region_kind is None:
+                reasons.append(f"region-kind-unregistered:{named.name}")
         successors = []
         for i in range(op.get_num_successors()):
             named = op.get_successor(i)
@@ -413,13 +892,6 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
                 constraint_tree(named.constraint))
             if named.constraint.get_def_name().startswith("anonymous_"):
                 reasons.append(f"anonymous-constraint:{named.name}")
-        traits = []
-        present = set(rec.get_values())
-        if "traits" in present:
-            for trait in rec.get_value_as_list_of_defs("traits"):
-                entry, rs = classify_trait(trait)
-                traits.append(entry)
-                reasons += rs
         hooks = [h for h in HOOK_FIELDS
                  if h in present and rec.get_value_as_bit(h)]
         for fname in ("extraClassDeclaration", "extraClassDefinition",
@@ -430,12 +902,17 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
                 if str(rec.get_value(fname)).strip() not in ("", "?"):
                     hooks.append(fname)
         reasons += [f"hook:{h}" for h in hooks]
+        decorators, dec_reasons = decorators_of(
+            rec, [s["name"] for s in operands],
+            [s["name"] for s in results])
+        reasons += dec_reasons
         dialect, _, mnemonic = op.get_operation_name().partition(".")
         out.append({
             "dialect": dialect, "mnemonic": mnemonic,
             "operands": operands, "results": results,
             "attributes": attributes, "regions": regions,
             "successors": successors, "traits": traits, "hooks": hooks,
+            "decorators": decorators,
             "provenance": rel,
             "classification": "exact" if not reasons else "opaque-boundary",
             "reasons": sorted(set(reasons)),
@@ -444,23 +921,127 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
     os._exit(0)
 
 
+
+def terms_main(td_root: str, files: list[str],
+               out_path: str | None) -> int:
+    """Type/attribute/enum interpretation over the given files, with
+    per-def isolation on abort, mirroring the op path."""
+    term_decls, enums, errors = [], [], []
+    for rel in files:
+        proc = subprocess.run(
+            [sys.executable, __file__, "--terms-worker", td_root, rel],
+            capture_output=True, text=True, timeout=300)
+        if proc.returncode == 0:
+            out = json.loads(proc.stdout)
+            term_decls += out["termDecls"]
+            enums += out["enums"]
+            continue
+        proc = subprocess.run(
+            [sys.executable, __file__, "--terms-worker", td_root, rel,
+             "--list"],
+            capture_output=True, text=True, timeout=300)
+        if proc.returncode != 0:
+            errors.append({"source": rel,
+                           "error": proc.stderr.strip().splitlines()[-1:]})
+            continue
+        for name in json.loads(proc.stdout):
+            proc = subprocess.run(
+                [sys.executable, __file__, "--terms-worker", td_root, rel,
+                 name],
+                capture_output=True, text=True, timeout=300)
+            if proc.returncode == 0:
+                out = json.loads(proc.stdout)
+                term_decls += out["termDecls"]
+                enums += out["enums"]
+            else:
+                term_decls.append({
+                    "sort": None, "dialect": None, "mnemonic": name,
+                    "identity": None, "provenance": rel,
+                    "classification": "fallback",
+                    "reasons": ["tblgen-access-aborted"],
+                })
+    # The same declaration resolves through every file that includes
+    # its defining file; identical re-observations are one declaration,
+    # while same-identity observations with differing content are a
+    # conflict to report, not to merge silently.
+    def dedup(entries, key_of):
+        seen, kept, conflicts = {}, [], []
+        for entry in entries:
+            key = key_of(entry)
+            if key is None:
+                kept.append(entry)
+                continue
+            content = {k: v for k, v in entry.items()
+                       if k != "provenance"}
+            if key in seen:
+                if seen[key] != content and key not in conflicts:
+                    conflicts.append(key)
+                continue
+            seen[key] = content
+            kept.append(entry)
+        return kept, sorted(conflicts)
+
+    term_decls, term_conflicts = dedup(
+        term_decls,
+        lambda e: f"{e['sort']}:{e['identity']}" if e["identity"]
+        else None)
+    enums, enum_conflicts = dedup(enums, lambda e: e["identity"])
+    entries = term_decls + enums
+    by_class = Counter(e["classification"] for e in entries)
+    reason_kinds = Counter(
+        reason.split(":")[0] for e in entries for reason in e["reasons"])
+    print(json.dumps({
+        "termDecls": len(term_decls),
+        "enums": len(enums),
+        "duplicateConflicts": term_conflicts + enum_conflicts,
+        "byClassification": dict(by_class),
+        "reasonKinds": dict(reason_kinds.most_common()),
+        "fileErrors": errors,
+    }, indent=1, sort_keys=True))
+    if out_path:
+        Path(out_path).write_text(json.dumps(
+            {"termDecls": term_decls, "enums": enums,
+             "duplicateConflicts": term_conflicts + enum_conflicts,
+             "fileErrors": errors}, indent=1, sort_keys=True) + "\n")
+    return 0 if not errors else 1
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[1] == "--worker":
         return worker(argv[2], argv[3], argv[4] if len(argv) > 4 else None)
+    if len(argv) >= 2 and argv[1] == "--terms-worker":
+        return terms_worker(argv[2], argv[3],
+                            argv[4] if len(argv) > 4 else None)
     if len(argv) < 3:
         print(__doc__, file=sys.stderr)
         return 2
     td_root, files = argv[1], []
     out_path = None
+    batch = False
+    terms = False
     args = argv[2:]
     while args:
         if args[0] == "--out":
             out_path, args = args[1], args[2:]
+        elif args[0] == "--batch":
+            batch, args = True, args[1:]
+        elif args[0] == "--terms":
+            terms, args = True, args[1:]
         else:
             files.append(args[0])
             args = args[1:]
+    if terms:
+        return terms_main(td_root, files, out_path)
     schemas, errors = [], []
     for rel in files:
+        if batch:
+            proc = subprocess.run(
+                [sys.executable, __file__, "--worker", td_root, rel],
+                capture_output=True, text=True, timeout=300)
+            if proc.returncode == 0:
+                schemas += json.loads(proc.stdout)
+                continue
+            # Batch abort: fall through to per-op isolation below.
         proc = subprocess.run(
             [sys.executable, __file__, "--worker", td_root, rel, "--list"],
             capture_output=True, text=True, timeout=300)

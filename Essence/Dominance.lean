@@ -73,6 +73,21 @@ def dominates (r : Region) (a b : BlockId) : Bool :=
 theorem dominates_refl (r : Region) (a : BlockId) : dominates r a a = true := by
   simp [dominates]
 
+/-- The entry block dominates every reachable block: removing it
+leaves nothing reachable. An unreachable block is not dominated by
+the entry under this definition unless it is the entry; unreachable
+blocks reject in `regionVerdict` rather than inheriting vacuous
+dominance. -/
+theorem dominates_entry {entry : Block} {rest : List Block}
+    {kind : RegionKind} {b : BlockId}
+    (h : b ∈ reachable ⟨kind, entry :: rest⟩ none) :
+    dominates ⟨kind, entry :: rest⟩ entry.id b = true := by
+  have hexcluded :
+      reachable ⟨kind, entry :: rest⟩ (some entry.id) = [] := by
+    simp [reachable]
+  unfold dominates
+  simp [hexcluded, h]
+
 /-- Values visible at a point in an SSACFG region: the outer visible set
 plus top-level definitions dominating that point. -/
 def visibleAt (r : Region) (outer : List ValueId) (block : BlockId)
@@ -159,8 +174,69 @@ example : regionVerdict 2 [] ⟨.ssacfg, [⟨0, [], [cyclicOp]⟩]⟩ = .reject 
 example : regionVerdict 2 [] ⟨.unknown, [⟨0, [], [cyclicOp]⟩]⟩ = .unknown := by
   decide
 
+/-! A definition in one CFG branch does not dominate a use in the
+join block; the same use of an entry-block definition accepts. This
+isolates block dominance from intra-block order. -/
+
+private def branchOp (succ : BlockId) : Operation where
+  decl := ⟨"cf", "br"⟩
+  operands := []
+  results := []
+  properties := []
+  inherentAttrs := []
+  discardableAttrs := []
+  successors := [(succ, [])]
+  regions := []
+
+private def condBranchOp : Operation where
+  decl := ⟨"cf", "cond_br"⟩
+  operands := []
+  results := []
+  properties := []
+  inherentAttrs := []
+  discardableAttrs := []
+  successors := [(1, []), (2, [])]
+  regions := []
+
+private def defOp (v : ValueId) : Operation where
+  decl := ⟨"test", "def"⟩
+  operands := []
+  results := [(v, .ctor .type ⟨"builtin", "index"⟩ [])]
+  properties := []
+  inherentAttrs := []
+  discardableAttrs := []
+  successors := []
+  regions := []
+
+private def useOp (v : ValueId) : Operation where
+  decl := ⟨"test", "use"⟩
+  operands := [v]
+  results := []
+  properties := []
+  inherentAttrs := []
+  discardableAttrs := []
+  successors := []
+  regions := []
+
+example :
+    regionVerdict 2 [] ⟨.ssacfg,
+      [⟨0, [], [condBranchOp]⟩,
+       ⟨1, [], [defOp 1, branchOp 3]⟩,
+       ⟨2, [], [branchOp 3]⟩,
+       ⟨3, [], [useOp 1]⟩]⟩ = .reject := by
+  decide
+
+example :
+    regionVerdict 2 [] ⟨.ssacfg,
+      [⟨0, [], [defOp 1, condBranchOp]⟩,
+       ⟨1, [], [branchOp 3]⟩,
+       ⟨2, [], [branchOp 3]⟩,
+       ⟨3, [], [useOp 1]⟩]⟩ = .accept := by
+  decide
+
 #print axioms dominates_refl
 #print axioms regionVerdict_unknown_kind
+#print axioms dominates_entry
 
 end Dominance
 

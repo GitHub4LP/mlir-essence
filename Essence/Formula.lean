@@ -144,6 +144,8 @@ first result are different dependencies, and a bare index would
 identify them. -/
 inductive DepScope where
   | wholeOp
+  | wholeTerm
+  | parameter (index : Nat)
   | operand (index : Nat)
   | result (index : Nat)
   | attribute (index : Nat)

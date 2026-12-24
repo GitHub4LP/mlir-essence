@@ -1,0 +1,2813 @@
+{
+ "entries": [
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Graph",
+   "covers": [],
+   "id": "ir.operation-six-slots",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Exchange",
+   "covers": [],
+   "id": "ir.generic-form",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Typing",
+   "covers": [],
+   "id": "ir.block-arguments-successor-edges",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "region",
+   "classification": "modeled",
+   "counterpart": "Essence.Schema",
+   "covers": [],
+   "id": "ir.region-kind-ssacfg-graph",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Dominance",
+   "covers": [],
+   "id": "ir.dominance-scope",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Yield",
+   "covers": [],
+   "id": "ir.region-yield-result-typing",
+   "source": "mlir/include/mlir/Interfaces/ControlFlowInterfaces.td"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.WellFormed",
+   "covers": [],
+   "id": "ir.terminator-discipline",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Conformance",
+   "covers": [],
+   "id": "ir.isolation-from-above",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "symbol",
+   "classification": "modeled",
+   "counterpart": "Essence.Symbol",
+   "covers": [],
+   "id": "ir.symbol-tables-visibility",
+   "source": "mlir/docs/SymbolsAndSymbolTables.md"
+  },
+  {
+   "category": "symbol",
+   "classification": "modeled",
+   "counterpart": "Essence.Exchange",
+   "covers": [],
+   "id": "ir.callable-signature",
+   "source": "mlir/include/mlir/Dialect/Func/IR/FuncOps.td"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Exchange",
+   "covers": [],
+   "id": "ir.successor-operand-segmentation",
+   "source": "mlir/include/mlir/Interfaces/ControlFlowInterfaces.td"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Conformance",
+   "covers": [],
+   "id": "ir.properties-vs-discardable",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "ir.token-values",
+   "source": "mlir/docs/Tokens.md",
+   "unknownSource": "token identity/forwarding prohibition not in kernel"
+  },
+  {
+   "category": "registry",
+   "classification": "modeled",
+   "counterpart": "Essence.WellFormed",
+   "covers": [],
+   "id": "ir.unregistered-ops-dialects",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "registry",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "ir.context-registry-uniquing",
+   "source": "mlir/docs/LangRef.md",
+   "unknownSource": "context identity and uniquing not modeled"
+  },
+  {
+   "category": "diagnostic",
+   "classification": "modeled",
+   "counterpart": "Essence.WellFormed",
+   "covers": [],
+   "id": "ir.verifier-floor",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "constraint",
+   "classification": "modeled",
+   "counterpart": "Essence.Schema",
+   "covers": [],
+   "id": "ods.slot-arity-segments",
+   "source": "mlir/include/mlir/IR/OpBase.td"
+  },
+  {
+   "category": "constraint",
+   "classification": "modeled",
+   "counterpart": "Essence.Interpret",
+   "covers": [],
+   "id": "ods.constraint-combinators",
+   "source": "mlir/include/mlir/IR/OpBase.td"
+  },
+  {
+   "category": "constraint",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "ods.cpred-leaves",
+   "source": "mlir/include/mlir/IR/OpBase.td",
+   "unknownSource": "C++ predicate strings; recognized forms only"
+  },
+  {
+   "category": "trait",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "ods.native-traits",
+   "source": "mlir/include/mlir/IR/OpBase.td",
+   "unknownSource": "per-trait contracts registered selectively"
+  },
+  {
+   "category": "trait",
+   "classification": "modeled",
+   "counterpart": "Essence.Interpret",
+   "covers": [],
+   "id": "ods.pred-traits",
+   "source": "mlir/include/mlir/IR/OpBase.td"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.TermDecl",
+   "covers": [],
+   "id": "ods.type-attr-enum-defs",
+   "source": "mlir/include/mlir/IR/AttrTypeBase.td"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "ods.properties",
+   "source": "mlir/include/mlir/IR/OpBase.td",
+   "unknownSource": "storage semantics are C++ strings"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "ods.assembly-format",
+   "source": "mlir/docs/LangRef.md",
+   "unknownSource": "syntax scope decision pending; binding effects retained"
+  },
+  {
+   "category": "diagnostic",
+   "classification": "modeled",
+   "counterpart": "Essence.Canonicalize",
+   "covers": [],
+   "id": "ods.hooks-verifier-folder-canonicalizer",
+   "source": "mlir/include/mlir/IR/OpBase.td"
+  },
+  {
+   "category": "registry",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "ods.dialect-definition-extensible",
+   "source": "mlir/include/mlir/IR/DialectBase.td",
+   "unknownSource": "extensibility openness semantics not modeled"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Mechanism.ValueEffect",
+   "covers": [],
+   "id": "ods.argument-decorators-effects",
+   "source": "mlir/include/mlir/IR/OpBase.td"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.Mechanism",
+   "covers": [],
+   "id": "interface.membership-capability-checking",
+   "source": "mlir/docs/Interfaces.md"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.Registration",
+   "covers": [],
+   "id": "interface.external-model-attach-fallback",
+   "source": "mlir/docs/Interfaces.md"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "interface.promised",
+   "source": "mlir/docs/Interfaces.md",
+   "unknownSource": "per-context promised registration not modeled"
+  },
+  {
+   "category": "effect",
+   "classification": "modeled",
+   "counterpart": "Essence.Mechanism",
+   "covers": [],
+   "id": "interface.memory-effects-speculatability",
+   "source": "mlir/docs/Interfaces.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.DataLayout",
+   "covers": [],
+   "id": "interface.data-layout-environment",
+   "source": "mlir/docs/DataLayout.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Matcher",
+   "covers": [],
+   "id": "transform.pattern-contract",
+   "source": "mlir/docs/PatternRewriter.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Engine",
+   "covers": [],
+   "id": "transform.greedy-walk-drivers",
+   "source": "mlir/docs/PatternRewriter.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Canonicalize",
+   "covers": [],
+   "id": "transform.canonicalization-fold-dce-cse",
+   "source": "mlir/docs/Canonicalization.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Legality",
+   "covers": [],
+   "id": "transform.dialect-conversion-legality",
+   "source": "mlir/docs/DialectConversion.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Legality",
+   "covers": [],
+   "id": "transform.type-conversion-tau-materialization",
+   "source": "mlir/docs/DialectConversion.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Correspondence",
+   "covers": [],
+   "id": "transform.region-successor-symbol-correspondence",
+   "source": "mlir/docs/DialectConversion.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Cast",
+   "covers": [],
+   "id": "transform.cast-introduction-elimination",
+   "source": "mlir/docs/DialectConversion.md"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "transform.drr-pdl-declaration-surfaces",
+   "source": "mlir/docs/DeclarativeRewrites.md",
+   "unknownSource": "meta-dialect modeled-object decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "transform.irdl-declaration-surface",
+   "source": "mlir/docs/Dialects/IRDL.md",
+   "unknownSource": "meta-dialect modeled-object decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "transform.orchestration-handles-invalidation",
+   "source": "mlir/docs/Dialects/Transform.md",
+   "unknownSource": "transform dialect modeled-object decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "pass.management-pipelines",
+   "source": "mlir/docs/PassManagement.md",
+   "unknownSource": "pass management scope decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Inline",
+   "covers": [],
+   "id": "transform.hygienic-inlining-judgment",
+   "source": "mlir/include/mlir/Transforms/DialectInlinerInterface.td"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Inliner",
+   "covers": [],
+   "id": "pass.inliner",
+   "source": "mlir/include/mlir/Transforms/Inliner.h"
+  },
+  {
+   "category": "syntax",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "syntax.generic-form-exchange",
+   "source": "mlir/docs/LangRef.md",
+   "unknownSource": "generic-form import elaborates identity, slots, successors, and regions under a declaration context assembled from interpreted declarations; declarations supply schema, attribute-channel separation, and region kinds, while missing or non-exact declarations are named unknowns blocking acceptance; type/attribute texts parse under a partial grammar and uncovered structure stays named unknown; region kind without declaration evidence stays unknown; unverified modules enter through a syntactic generic-form parser over a stated subset, text outside it is a named import failure, and successor operand pairing there is unknown because operand segments are declaration-determined"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "syntax.assembly-parser-printer",
+   "source": "mlir/docs/LangRef.md",
+   "unknownSource": "syntax scope decision pending"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "syntax.bytecode",
+   "source": "mlir/docs/BytecodeFormat.md",
+   "unknownSource": "bytecode scope decision pending"
+  },
+  {
+   "category": "diagnostic",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "diagnostics.presentation",
+   "source": "mlir/docs/Diagnostics.md",
+   "unknownSource": "diagnostics scope decision pending"
+  },
+  {
+   "category": "diagnostic",
+   "classification": "decision-needed",
+   "covers": [],
+   "id": "diagnostics.action-tracing",
+   "source": "mlir/docs/ActionTracing.md",
+   "unknownSource": "action tracing scope decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "registry.dialect-loading-extensions",
+   "source": "mlir/docs/LangRef.md",
+   "unknownSource": "loading state as environment fact not modeled"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "Essence.Definition",
+   "covers": [],
+   "id": "composition.graph-composed-definition",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "constraint",
+   "classification": "opaque-boundary",
+   "covers": [],
+   "id": "composition.principal-residual-formula",
+   "source": "mlir/docs/LangRef.md",
+   "unknownSource": "residual carries internal whole-operation formulas (Essence.Residual); slot satisfaction, structure, dominance, typing, yield, and trait obligations remain outside the formula, so refinement is strict, not exact"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Morphism",
+   "covers": [],
+   "id": "morphism.abstraction-rewrite-conversion",
+   "source": "mlir/docs/DialectConversion.md"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [],
+   "id": "dialect.Builtin",
+   "source": "mlir/include/mlir/IR/BuiltinOps.td",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "diagnostic",
+   "classification": "modeled",
+   "counterpart": "Essence.Differential",
+   "covers": [],
+   "id": "diagnostic.differential-oracle",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/ActionTracing.md"
+   ],
+   "id": "docs.ActionTracing",
+   "source": "mlir/docs/ActionTracing.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "docs/Bufferization.md"
+   ],
+   "id": "docs.Bufferization",
+   "source": "mlir/docs/Bufferization.md",
+   "unknownSource": "surface disposition opaque-boundary; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/BytecodeFormat.md"
+   ],
+   "id": "docs.BytecodeFormat",
+   "source": "mlir/docs/BytecodeFormat.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "out-of-scope",
+   "covers": [
+    "docs/CAPI.md"
+   ],
+   "id": "docs.CAPI",
+   "source": "mlir/docs/CAPI.md",
+   "unknownSource": "surface disposition out-of-scope; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "out-of-scope",
+   "covers": [
+    "docs/CMakeInfrastructure.md"
+   ],
+   "id": "docs.CMakeInfrastructure",
+   "source": "mlir/docs/CMakeInfrastructure.md",
+   "unknownSource": "surface disposition out-of-scope; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "research/MECHANISMS.md",
+   "covers": [
+    "docs/Canonicalization.md"
+   ],
+   "id": "docs.Canonicalization",
+   "source": "mlir/docs/Canonicalization.md"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "docs/DataLayout.md"
+   ],
+   "id": "docs.DataLayout",
+   "source": "mlir/docs/DataLayout.md",
+   "unknownSource": "surface disposition opaque-boundary; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/DeclarativeRewrites.md"
+   ],
+   "id": "docs.DeclarativeRewrites",
+   "source": "mlir/docs/DeclarativeRewrites.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/Diagnostics.md"
+   ],
+   "id": "docs.Diagnostics",
+   "source": "mlir/docs/Diagnostics.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "research/MECHANISMS.md",
+   "covers": [
+    "docs/DialectConversion.md"
+   ],
+   "id": "docs.DialectConversion",
+   "source": "mlir/docs/DialectConversion.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "research/MECHANISMS.md",
+   "covers": [
+    "docs/Interfaces.md"
+   ],
+   "id": "docs.Interfaces",
+   "source": "mlir/docs/Interfaces.md"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "research/MECHANISMS.md",
+   "covers": [
+    "docs/LangRef.md"
+   ],
+   "id": "docs.LangRef",
+   "source": "mlir/docs/LangRef.md"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "docs/OwnershipBasedBufferDeallocation.md"
+   ],
+   "id": "docs.OwnershipBasedBufferDeallocation",
+   "source": "mlir/docs/OwnershipBasedBufferDeallocation.md",
+   "unknownSource": "surface disposition opaque-boundary; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/PDLL.md"
+   ],
+   "id": "docs.PDLL",
+   "source": "mlir/docs/PDLL.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/PassManagement.md"
+   ],
+   "id": "docs.PassManagement",
+   "source": "mlir/docs/PassManagement.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/Passes.md"
+   ],
+   "id": "docs.Passes",
+   "source": "mlir/docs/Passes.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "research/MECHANISMS.md",
+   "covers": [
+    "docs/PatternRewriter.md"
+   ],
+   "id": "docs.PatternRewriter",
+   "source": "mlir/docs/PatternRewriter.md"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/Quantization.md"
+   ],
+   "id": "docs.Quantization",
+   "source": "mlir/docs/Quantization.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "out-of-scope",
+   "covers": [
+    "docs/ReleaseNotes.md"
+   ],
+   "id": "docs.ReleaseNotes",
+   "source": "mlir/docs/ReleaseNotes.md",
+   "unknownSource": "surface disposition out-of-scope; see curated entries"
+  },
+  {
+   "category": "syntax",
+   "classification": "decision-needed",
+   "covers": [
+    "docs/Remarks.md"
+   ],
+   "id": "docs.Remarks",
+   "source": "mlir/docs/Remarks.md",
+   "unknownSource": "surface disposition decision-needed; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "out-of-scope",
+   "covers": [
+    "docs/SPIRVToLLVMDialectConversion.md"
+   ],
+   "id": "docs.SPIRVToLLVMDialectConversion",
+   "source": "mlir/docs/SPIRVToLLVMDialectConversion.md",
+   "unknownSource": "surface disposition out-of-scope; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "docs/ShapeInference.md"
+   ],
+   "id": "docs.ShapeInference",
+   "source": "mlir/docs/ShapeInference.md",
+   "unknownSource": "surface disposition opaque-boundary; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "research/MECHANISMS.md",
+   "covers": [
+    "docs/SymbolsAndSymbolTables.md"
+   ],
+   "id": "docs.SymbolsAndSymbolTables",
+   "source": "mlir/docs/SymbolsAndSymbolTables.md"
+  },
+  {
+   "category": "structure",
+   "classification": "out-of-scope",
+   "covers": [
+    "docs/TargetLLVMIR.md"
+   ],
+   "id": "docs.TargetLLVMIR",
+   "source": "mlir/docs/TargetLLVMIR.md",
+   "unknownSource": "surface disposition out-of-scope; see curated entries"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "docs/Tokens.md"
+   ],
+   "id": "docs.Tokens",
+   "source": "mlir/docs/Tokens.md",
+   "unknownSource": "surface disposition opaque-boundary; see curated entries"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/AMDGPU"
+   ],
+   "id": "dialect.AMDGPU",
+   "source": "mlir/include/mlir/Dialect/AMDGPU",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Affine"
+   ],
+   "id": "dialect.Affine",
+   "source": "mlir/include/mlir/Dialect/Affine",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Arith"
+   ],
+   "id": "dialect.Arith",
+   "source": "mlir/include/mlir/Dialect/Arith",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/ArmNeon"
+   ],
+   "id": "dialect.ArmNeon",
+   "source": "mlir/include/mlir/Dialect/ArmNeon",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/ArmSME"
+   ],
+   "id": "dialect.ArmSME",
+   "source": "mlir/include/mlir/Dialect/ArmSME",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/ArmSVE"
+   ],
+   "id": "dialect.ArmSVE",
+   "source": "mlir/include/mlir/Dialect/ArmSVE",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Async"
+   ],
+   "id": "dialect.Async",
+   "source": "mlir/include/mlir/Dialect/Async",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Bufferization"
+   ],
+   "id": "dialect.Bufferization",
+   "source": "mlir/include/mlir/Dialect/Bufferization",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Complex"
+   ],
+   "id": "dialect.Complex",
+   "source": "mlir/include/mlir/Dialect/Complex",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/ControlFlow"
+   ],
+   "id": "dialect.ControlFlow",
+   "source": "mlir/include/mlir/Dialect/ControlFlow",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/DLTI"
+   ],
+   "id": "dialect.DLTI",
+   "source": "mlir/include/mlir/Dialect/DLTI",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/EmitC"
+   ],
+   "id": "dialect.EmitC",
+   "source": "mlir/include/mlir/Dialect/EmitC",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Func"
+   ],
+   "id": "dialect.Func",
+   "source": "mlir/include/mlir/Dialect/Func",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/GPU"
+   ],
+   "id": "dialect.GPU",
+   "source": "mlir/include/mlir/Dialect/GPU",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/IRDL"
+   ],
+   "id": "dialect.IRDL",
+   "source": "mlir/include/mlir/Dialect/IRDL",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Index"
+   ],
+   "id": "dialect.Index",
+   "source": "mlir/include/mlir/Dialect/Index",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/LLVMIR"
+   ],
+   "id": "dialect.LLVMIR",
+   "source": "mlir/include/mlir/Dialect/LLVMIR",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Linalg"
+   ],
+   "id": "dialect.Linalg",
+   "source": "mlir/include/mlir/Dialect/Linalg",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/MLProgram"
+   ],
+   "id": "dialect.MLProgram",
+   "source": "mlir/include/mlir/Dialect/MLProgram",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/MPI"
+   ],
+   "id": "dialect.MPI",
+   "source": "mlir/include/mlir/Dialect/MPI",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Math"
+   ],
+   "id": "dialect.Math",
+   "source": "mlir/include/mlir/Dialect/Math",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/MemRef"
+   ],
+   "id": "dialect.MemRef",
+   "source": "mlir/include/mlir/Dialect/MemRef",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/NVGPU"
+   ],
+   "id": "dialect.NVGPU",
+   "source": "mlir/include/mlir/Dialect/NVGPU",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/NVVM"
+   ],
+   "id": "dialect.NVVM",
+   "source": "mlir/include/mlir/Dialect/NVVM",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/OpenACC"
+   ],
+   "id": "dialect.OpenACC",
+   "source": "mlir/include/mlir/Dialect/OpenACC",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/OpenACCMPCommon"
+   ],
+   "id": "dialect.OpenACCMPCommon",
+   "source": "mlir/include/mlir/Dialect/OpenACCMPCommon",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/OpenMP"
+   ],
+   "id": "dialect.OpenMP",
+   "source": "mlir/include/mlir/Dialect/OpenMP",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/PDL"
+   ],
+   "id": "dialect.PDL",
+   "source": "mlir/include/mlir/Dialect/PDL",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/PDLInterp"
+   ],
+   "id": "dialect.PDLInterp",
+   "source": "mlir/include/mlir/Dialect/PDLInterp",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Ptr"
+   ],
+   "id": "dialect.Ptr",
+   "source": "mlir/include/mlir/Dialect/Ptr",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/Quant"
+   ],
+   "id": "dialect.Quant",
+   "source": "mlir/include/mlir/Dialect/Quant",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/SCF"
+   ],
+   "id": "dialect.SCF",
+   "source": "mlir/include/mlir/Dialect/SCF",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/SMT"
+   ],
+   "id": "dialect.SMT",
+   "source": "mlir/include/mlir/Dialect/SMT",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/SPIRV"
+   ],
+   "id": "dialect.SPIRV",
+   "source": "mlir/include/mlir/Dialect/SPIRV",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Shape"
+   ],
+   "id": "dialect.Shape",
+   "source": "mlir/include/mlir/Dialect/Shape",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/Shard"
+   ],
+   "id": "dialect.Shard",
+   "source": "mlir/include/mlir/Dialect/Shard",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/SparseTensor"
+   ],
+   "id": "dialect.SparseTensor",
+   "source": "mlir/include/mlir/Dialect/SparseTensor",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Tensor"
+   ],
+   "id": "dialect.Tensor",
+   "source": "mlir/include/mlir/Dialect/Tensor",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/Tosa"
+   ],
+   "id": "dialect.Tosa",
+   "source": "mlir/include/mlir/Dialect/Tosa",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "decision-needed",
+   "covers": [
+    "dialect/Transform"
+   ],
+   "id": "dialect.Transform",
+   "source": "mlir/include/mlir/Dialect/Transform",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/UB"
+   ],
+   "id": "dialect.UB",
+   "source": "mlir/include/mlir/Dialect/UB",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Utils"
+   ],
+   "id": "dialect.Utils",
+   "source": "mlir/include/mlir/Dialect/Utils",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "fallback",
+   "covers": [
+    "dialect/Vector"
+   ],
+   "id": "dialect.Vector",
+   "source": "mlir/include/mlir/Dialect/Vector",
+   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/WasmSSA"
+   ],
+   "id": "dialect.WasmSSA",
+   "source": "mlir/include/mlir/Dialect/WasmSSA",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/X86"
+   ],
+   "id": "dialect.X86",
+   "source": "mlir/include/mlir/Dialect/X86",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "registry",
+   "classification": "out-of-scope",
+   "covers": [
+    "dialect/XeGPU"
+   ],
+   "id": "dialect.XeGPU",
+   "source": "mlir/include/mlir/Dialect/XeGPU",
+   "unknownSource": "recorded low-level dialect"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.Alignment",
+   "covers": [
+    "interface/AlignmentAttrInterface.td"
+   ],
+   "id": "interface.AlignmentAttrInterface",
+   "source": "mlir/include/mlir/Interfaces/AlignmentAttrInterface.td"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/CallInterfaces.td"
+   ],
+   "id": "interface.CallInterfaces",
+   "source": "mlir/include/mlir/Interfaces/CallInterfaces.td",
+   "unknownSource": "Call/Callable structural checking and declared-membership call supply modeled in Essence.LoopCall (conditional membership named unknown, completeness unknown over C++-only registration); callee identity, resolution, and forwarded-range selection are per-operation capability, opaque"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.BranchCast",
+   "covers": [
+    "interface/CastInterfaces.td"
+   ],
+   "id": "interface.CastInterfaces",
+   "source": "mlir/include/mlir/Interfaces/CastInterfaces.td"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/ControlFlowInterfaces.td"
+   ],
+   "id": "interface.ControlFlowInterfaces",
+   "source": "mlir/include/mlir/Interfaces/ControlFlowInterfaces.td",
+   "unknownSource": "BranchOpInterface modeled in Essence.BranchCast; RegionBranchOpInterface and RegionBranchTerminatorOpInterface modeled in Essence.RegionBranch over Essence.Yield declared forwarding edges including scf.condition multi-edge forwarding; remaining interface bodies opaque"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/DataLayoutInterfaces.td"
+   ],
+   "id": "interface.DataLayoutInterfaces",
+   "source": "mlir/include/mlir/Interfaces/DataLayoutInterfaces.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/DerivedAttributeOpInterface.td"
+   ],
+   "id": "interface.DerivedAttributeOpInterface",
+   "source": "mlir/include/mlir/Interfaces/DerivedAttributeOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/DestinationStyleOpInterface.td"
+   ],
+   "id": "interface.DestinationStyleOpInterface",
+   "source": "mlir/include/mlir/Interfaces/DestinationStyleOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.Mechanism",
+   "covers": [
+    "interface/DialectFoldInterface.td"
+   ],
+   "id": "interface.DialectFoldInterface",
+   "source": "mlir/include/mlir/Interfaces/DialectFoldInterface.td"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/FunctionInterfaces.td"
+   ],
+   "id": "interface.FunctionInterfaces",
+   "source": "mlir/include/mlir/Interfaces/FunctionInterfaces.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/IndexingMapOpInterface.td"
+   ],
+   "id": "interface.IndexingMapOpInterface",
+   "source": "mlir/include/mlir/Interfaces/IndexingMapOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/InferIntDivisibilityOpInterface.td"
+   ],
+   "id": "interface.InferIntDivisibilityOpInterface",
+   "source": "mlir/include/mlir/Interfaces/InferIntDivisibilityOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/InferIntRangeInterface.td"
+   ],
+   "id": "interface.InferIntRangeInterface",
+   "source": "mlir/include/mlir/Interfaces/InferIntRangeInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/InferStridedMetadataInterface.td"
+   ],
+   "id": "interface.InferStridedMetadataInterface",
+   "source": "mlir/include/mlir/Interfaces/InferStridedMetadataInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/InferTypeOpInterface.td"
+   ],
+   "id": "interface.InferTypeOpInterface",
+   "source": "mlir/include/mlir/Interfaces/InferTypeOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/LoopLikeInterface.td"
+   ],
+   "id": "interface.LoopLikeInterface",
+   "source": "mlir/include/mlir/Interfaces/LoopLikeInterface.td",
+   "unknownSource": "LoopLike checking over declared carried lists modeled in Essence.LoopCall; which values are inits/iter_args/yielded is per-operation capability, opaque"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/MemOpInterfaces.td"
+   ],
+   "id": "interface.MemOpInterfaces",
+   "source": "mlir/include/mlir/Interfaces/MemOpInterfaces.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/MemorySlotInterfaces.td"
+   ],
+   "id": "interface.MemorySlotInterfaces",
+   "source": "mlir/include/mlir/Interfaces/MemorySlotInterfaces.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/ParallelCombiningOpInterface.td"
+   ],
+   "id": "interface.ParallelCombiningOpInterface",
+   "source": "mlir/include/mlir/Interfaces/ParallelCombiningOpInterface.td",
+   "unknownSource": "InParallelOpInterface structural checking modeled in Essence.Parallel; ParallelCombiningOpInterface methods and yielding-operation capability opaque"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/RuntimeVerifiableOpInterface.td"
+   ],
+   "id": "interface.RuntimeVerifiableOpInterface",
+   "source": "mlir/include/mlir/Interfaces/RuntimeVerifiableOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/ShapedOpInterfaces.td"
+   ],
+   "id": "interface.ShapedOpInterfaces",
+   "source": "mlir/include/mlir/Interfaces/ShapedOpInterfaces.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.Mechanism",
+   "covers": [
+    "interface/SideEffectInterfaceBase.td"
+   ],
+   "id": "interface.SideEffectInterfaceBase",
+   "source": "mlir/include/mlir/Interfaces/SideEffectInterfaceBase.td"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.Mechanism",
+   "covers": [
+    "interface/SideEffectInterfaces.td"
+   ],
+   "id": "interface.SideEffectInterfaces",
+   "source": "mlir/include/mlir/Interfaces/SideEffectInterfaces.td"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/SubsetOpInterface.td"
+   ],
+   "id": "interface.SubsetOpInterface",
+   "source": "mlir/include/mlir/Interfaces/SubsetOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/TilingInterface.td"
+   ],
+   "id": "interface.TilingInterface",
+   "source": "mlir/include/mlir/Interfaces/TilingInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/ValueBoundsOpInterface.td"
+   ],
+   "id": "interface.ValueBoundsOpInterface",
+   "source": "mlir/include/mlir/Interfaces/ValueBoundsOpInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/VectorInterfaces.td"
+   ],
+   "id": "interface.VectorInterfaces",
+   "source": "mlir/include/mlir/Interfaces/VectorInterfaces.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "interface",
+   "classification": "opaque-boundary",
+   "covers": [
+    "interface/ViewLikeInterface.td"
+   ],
+   "id": "interface.ViewLikeInterface",
+   "source": "mlir/include/mlir/Interfaces/ViewLikeInterface.td",
+   "unknownSource": "interface body/methods opaque; membership accounting only"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/BubbleDownMemorySpaceCasts.h"
+   ],
+   "id": "transforms.BubbleDownMemorySpaceCasts.h",
+   "source": "mlir/include/mlir/Transforms/BubbleDownMemorySpaceCasts.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/CFGToSCF.h"
+   ],
+   "id": "transforms.CFGToSCF.h",
+   "source": "mlir/include/mlir/Transforms/CFGToSCF.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Engine",
+   "covers": [
+    "transforms/CSE.h"
+   ],
+   "id": "transforms.CSE.h",
+   "source": "mlir/include/mlir/Transforms/CSE.h"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/CommutativityUtils.h"
+   ],
+   "id": "transforms.CommutativityUtils.h",
+   "source": "mlir/include/mlir/Transforms/CommutativityUtils.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "transforms/CompositePass.h"
+   ],
+   "id": "transforms.CompositePass.h",
+   "source": "mlir/include/mlir/Transforms/CompositePass.h",
+   "unknownSource": "surface disposition decision-needed"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/ControlFlowSinkUtils.h"
+   ],
+   "id": "transforms.ControlFlowSinkUtils.h",
+   "source": "mlir/include/mlir/Transforms/ControlFlowSinkUtils.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Engine",
+   "covers": [
+    "transforms/DialectConversion.h"
+   ],
+   "id": "transforms.DialectConversion.h",
+   "source": "mlir/include/mlir/Transforms/DialectConversion.h"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "transforms/DialectConversion.pdll"
+   ],
+   "id": "transforms.DialectConversion.pdll",
+   "source": "mlir/include/mlir/Transforms/DialectConversion.pdll",
+   "unknownSource": "surface disposition decision-needed"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/DialectInlinerInterface.td"
+   ],
+   "id": "transforms.DialectInlinerInterface.td",
+   "source": "mlir/include/mlir/Transforms/DialectInlinerInterface.td",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/EndomorphismSimplification.h"
+   ],
+   "id": "transforms.EndomorphismSimplification.h",
+   "source": "mlir/include/mlir/Transforms/EndomorphismSimplification.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Engine",
+   "covers": [
+    "transforms/FoldUtils.h"
+   ],
+   "id": "transforms.FoldUtils.h",
+   "source": "mlir/include/mlir/Transforms/FoldUtils.h"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Engine",
+   "covers": [
+    "transforms/GreedyPatternRewriteDriver.h"
+   ],
+   "id": "transforms.GreedyPatternRewriteDriver.h",
+   "source": "mlir/include/mlir/Transforms/GreedyPatternRewriteDriver.h"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/HomomorphismSimplification.h"
+   ],
+   "id": "transforms.HomomorphismSimplification.h",
+   "source": "mlir/include/mlir/Transforms/HomomorphismSimplification.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/Inliner.h"
+   ],
+   "id": "transforms.Inliner.h",
+   "source": "mlir/include/mlir/Transforms/Inliner.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/InliningUtils.h"
+   ],
+   "id": "transforms.InliningUtils.h",
+   "source": "mlir/include/mlir/Transforms/InliningUtils.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "transforms/LocationSnapshot.h"
+   ],
+   "id": "transforms.LocationSnapshot.h",
+   "source": "mlir/include/mlir/Transforms/LocationSnapshot.h",
+   "unknownSource": "surface disposition decision-needed"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/LoopInvariantCodeMotionUtils.h"
+   ],
+   "id": "transforms.LoopInvariantCodeMotionUtils.h",
+   "source": "mlir/include/mlir/Transforms/LoopInvariantCodeMotionUtils.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/Mem2Reg.h"
+   ],
+   "id": "transforms.Mem2Reg.h",
+   "source": "mlir/include/mlir/Transforms/Mem2Reg.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "transforms/Passes.h"
+   ],
+   "id": "transforms.Passes.h",
+   "source": "mlir/include/mlir/Transforms/Passes.h",
+   "unknownSource": "surface disposition decision-needed"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "transforms/Passes.td"
+   ],
+   "id": "transforms.Passes.td",
+   "source": "mlir/include/mlir/Transforms/Passes.td",
+   "unknownSource": "surface disposition decision-needed"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/RegionUtils.h"
+   ],
+   "id": "transforms.RegionUtils.h",
+   "source": "mlir/include/mlir/Transforms/RegionUtils.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "opaque-boundary",
+   "covers": [
+    "transforms/SROA.h"
+   ],
+   "id": "transforms.SROA.h",
+   "source": "mlir/include/mlir/Transforms/SROA.h",
+   "unknownSource": "surface disposition opaque-boundary"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "transforms/ViewOpGraph.h"
+   ],
+   "id": "transforms.ViewOpGraph.h",
+   "source": "mlir/include/mlir/Transforms/ViewOpGraph.h",
+   "unknownSource": "surface disposition decision-needed"
+  },
+  {
+   "category": "conversion",
+   "classification": "modeled",
+   "counterpart": "Essence.Engine",
+   "covers": [
+    "transforms/WalkPatternRewriteDriver.h"
+   ],
+   "id": "transforms.WalkPatternRewriteDriver.h",
+   "source": "mlir/include/mlir/Transforms/WalkPatternRewriteDriver.h"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/AMDGPUToROCDL"
+   ],
+   "id": "conversion.AMDGPUToROCDL",
+   "source": "mlir/include/mlir/Conversion/AMDGPUToROCDL",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/AffineToStandard"
+   ],
+   "id": "conversion.AffineToStandard",
+   "source": "mlir/include/mlir/Conversion/AffineToStandard",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithAndMathToAPFloat"
+   ],
+   "id": "conversion.ArithAndMathToAPFloat",
+   "source": "mlir/include/mlir/Conversion/ArithAndMathToAPFloat",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithAttrToLLVM"
+   ],
+   "id": "conversion.ArithAttrToLLVM",
+   "source": "mlir/include/mlir/Conversion/ArithAttrToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithCommon"
+   ],
+   "id": "conversion.ArithCommon",
+   "source": "mlir/include/mlir/Conversion/ArithCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithToAMDGPU"
+   ],
+   "id": "conversion.ArithToAMDGPU",
+   "source": "mlir/include/mlir/Conversion/ArithToAMDGPU",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithToArmSME"
+   ],
+   "id": "conversion.ArithToArmSME",
+   "source": "mlir/include/mlir/Conversion/ArithToArmSME",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithToEmitC"
+   ],
+   "id": "conversion.ArithToEmitC",
+   "source": "mlir/include/mlir/Conversion/ArithToEmitC",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithToLLVM"
+   ],
+   "id": "conversion.ArithToLLVM",
+   "source": "mlir/include/mlir/Conversion/ArithToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArithToSPIRV"
+   ],
+   "id": "conversion.ArithToSPIRV",
+   "source": "mlir/include/mlir/Conversion/ArithToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArmNeon2dToIntr"
+   ],
+   "id": "conversion.ArmNeon2dToIntr",
+   "source": "mlir/include/mlir/Conversion/ArmNeon2dToIntr",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArmSMEToLLVM"
+   ],
+   "id": "conversion.ArmSMEToLLVM",
+   "source": "mlir/include/mlir/Conversion/ArmSMEToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ArmSMEToSCF"
+   ],
+   "id": "conversion.ArmSMEToSCF",
+   "source": "mlir/include/mlir/Conversion/ArmSMEToSCF",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/AsyncToLLVM"
+   ],
+   "id": "conversion.AsyncToLLVM",
+   "source": "mlir/include/mlir/Conversion/AsyncToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/BufferizationToMemRef"
+   ],
+   "id": "conversion.BufferizationToMemRef",
+   "source": "mlir/include/mlir/Conversion/BufferizationToMemRef",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ComplexCommon"
+   ],
+   "id": "conversion.ComplexCommon",
+   "source": "mlir/include/mlir/Conversion/ComplexCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ComplexToLLVM"
+   ],
+   "id": "conversion.ComplexToLLVM",
+   "source": "mlir/include/mlir/Conversion/ComplexToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ComplexToLibm"
+   ],
+   "id": "conversion.ComplexToLibm",
+   "source": "mlir/include/mlir/Conversion/ComplexToLibm",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ComplexToROCDLLibraryCalls"
+   ],
+   "id": "conversion.ComplexToROCDLLibraryCalls",
+   "source": "mlir/include/mlir/Conversion/ComplexToROCDLLibraryCalls",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ComplexToSPIRV"
+   ],
+   "id": "conversion.ComplexToSPIRV",
+   "source": "mlir/include/mlir/Conversion/ComplexToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/ComplexToStandard"
+   ],
+   "id": "conversion.ComplexToStandard",
+   "source": "mlir/include/mlir/Conversion/ComplexToStandard",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ControlFlowToLLVM"
+   ],
+   "id": "conversion.ControlFlowToLLVM",
+   "source": "mlir/include/mlir/Conversion/ControlFlowToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/ControlFlowToSCF"
+   ],
+   "id": "conversion.ControlFlowToSCF",
+   "source": "mlir/include/mlir/Conversion/ControlFlowToSCF",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ControlFlowToSPIRV"
+   ],
+   "id": "conversion.ControlFlowToSPIRV",
+   "source": "mlir/include/mlir/Conversion/ControlFlowToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ConvertToEmitC"
+   ],
+   "id": "conversion.ConvertToEmitC",
+   "source": "mlir/include/mlir/Conversion/ConvertToEmitC",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/ConvertToLLVM"
+   ],
+   "id": "conversion.ConvertToLLVM",
+   "source": "mlir/include/mlir/Conversion/ConvertToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/EmitCCommon"
+   ],
+   "id": "conversion.EmitCCommon",
+   "source": "mlir/include/mlir/Conversion/EmitCCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/FuncToEmitC"
+   ],
+   "id": "conversion.FuncToEmitC",
+   "source": "mlir/include/mlir/Conversion/FuncToEmitC",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/FuncToLLVM"
+   ],
+   "id": "conversion.FuncToLLVM",
+   "source": "mlir/include/mlir/Conversion/FuncToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/FuncToSPIRV"
+   ],
+   "id": "conversion.FuncToSPIRV",
+   "source": "mlir/include/mlir/Conversion/FuncToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/GPUCommon"
+   ],
+   "id": "conversion.GPUCommon",
+   "source": "mlir/include/mlir/Conversion/GPUCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/GPUToLLVMSPV"
+   ],
+   "id": "conversion.GPUToLLVMSPV",
+   "source": "mlir/include/mlir/Conversion/GPUToLLVMSPV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/GPUToNVVM"
+   ],
+   "id": "conversion.GPUToNVVM",
+   "source": "mlir/include/mlir/Conversion/GPUToNVVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/GPUToROCDL"
+   ],
+   "id": "conversion.GPUToROCDL",
+   "source": "mlir/include/mlir/Conversion/GPUToROCDL",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/GPUToSPIRV"
+   ],
+   "id": "conversion.GPUToSPIRV",
+   "source": "mlir/include/mlir/Conversion/GPUToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/IndexToLLVM"
+   ],
+   "id": "conversion.IndexToLLVM",
+   "source": "mlir/include/mlir/Conversion/IndexToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/IndexToSPIRV"
+   ],
+   "id": "conversion.IndexToSPIRV",
+   "source": "mlir/include/mlir/Conversion/IndexToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/LLVMCommon"
+   ],
+   "id": "conversion.LLVMCommon",
+   "source": "mlir/include/mlir/Conversion/LLVMCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/LinalgToStandard"
+   ],
+   "id": "conversion.LinalgToStandard",
+   "source": "mlir/include/mlir/Conversion/LinalgToStandard",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MPIToLLVM"
+   ],
+   "id": "conversion.MPIToLLVM",
+   "source": "mlir/include/mlir/Conversion/MPIToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToEmitC"
+   ],
+   "id": "conversion.MathToEmitC",
+   "source": "mlir/include/mlir/Conversion/MathToEmitC",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/MathToFuncs"
+   ],
+   "id": "conversion.MathToFuncs",
+   "source": "mlir/include/mlir/Conversion/MathToFuncs",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToLLVM"
+   ],
+   "id": "conversion.MathToLLVM",
+   "source": "mlir/include/mlir/Conversion/MathToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToLibm"
+   ],
+   "id": "conversion.MathToLibm",
+   "source": "mlir/include/mlir/Conversion/MathToLibm",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToNVVM"
+   ],
+   "id": "conversion.MathToNVVM",
+   "source": "mlir/include/mlir/Conversion/MathToNVVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToROCDL"
+   ],
+   "id": "conversion.MathToROCDL",
+   "source": "mlir/include/mlir/Conversion/MathToROCDL",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToSPIRV"
+   ],
+   "id": "conversion.MathToSPIRV",
+   "source": "mlir/include/mlir/Conversion/MathToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MathToXeVM"
+   ],
+   "id": "conversion.MathToXeVM",
+   "source": "mlir/include/mlir/Conversion/MathToXeVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MemRefToEmitC"
+   ],
+   "id": "conversion.MemRefToEmitC",
+   "source": "mlir/include/mlir/Conversion/MemRefToEmitC",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MemRefToLLVM"
+   ],
+   "id": "conversion.MemRefToLLVM",
+   "source": "mlir/include/mlir/Conversion/MemRefToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/MemRefToSPIRV"
+   ],
+   "id": "conversion.MemRefToSPIRV",
+   "source": "mlir/include/mlir/Conversion/MemRefToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/NVGPUToNVVM"
+   ],
+   "id": "conversion.NVGPUToNVVM",
+   "source": "mlir/include/mlir/Conversion/NVGPUToNVVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/NVVMToLLVM"
+   ],
+   "id": "conversion.NVVMToLLVM",
+   "source": "mlir/include/mlir/Conversion/NVVMToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/OpenACCToLLVM"
+   ],
+   "id": "conversion.OpenACCToLLVM",
+   "source": "mlir/include/mlir/Conversion/OpenACCToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/OpenACCToSCF"
+   ],
+   "id": "conversion.OpenACCToSCF",
+   "source": "mlir/include/mlir/Conversion/OpenACCToSCF",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/OpenMPToLLVM"
+   ],
+   "id": "conversion.OpenMPToLLVM",
+   "source": "mlir/include/mlir/Conversion/OpenMPToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/PDLToPDLInterp"
+   ],
+   "id": "conversion.PDLToPDLInterp",
+   "source": "mlir/include/mlir/Conversion/PDLToPDLInterp",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/PtrToLLVM"
+   ],
+   "id": "conversion.PtrToLLVM",
+   "source": "mlir/include/mlir/Conversion/PtrToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/RaiseWasm"
+   ],
+   "id": "conversion.RaiseWasm",
+   "source": "mlir/include/mlir/Conversion/RaiseWasm",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/ReconcileUnrealizedCasts"
+   ],
+   "id": "conversion.ReconcileUnrealizedCasts",
+   "source": "mlir/include/mlir/Conversion/ReconcileUnrealizedCasts",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SCFToAffine"
+   ],
+   "id": "conversion.SCFToAffine",
+   "source": "mlir/include/mlir/Conversion/SCFToAffine",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/SCFToControlFlow"
+   ],
+   "id": "conversion.SCFToControlFlow",
+   "source": "mlir/include/mlir/Conversion/SCFToControlFlow",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SCFToEmitC"
+   ],
+   "id": "conversion.SCFToEmitC",
+   "source": "mlir/include/mlir/Conversion/SCFToEmitC",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SCFToGPU"
+   ],
+   "id": "conversion.SCFToGPU",
+   "source": "mlir/include/mlir/Conversion/SCFToGPU",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SCFToOpenMP"
+   ],
+   "id": "conversion.SCFToOpenMP",
+   "source": "mlir/include/mlir/Conversion/SCFToOpenMP",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SCFToSPIRV"
+   ],
+   "id": "conversion.SCFToSPIRV",
+   "source": "mlir/include/mlir/Conversion/SCFToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SPIRVCommon"
+   ],
+   "id": "conversion.SPIRVCommon",
+   "source": "mlir/include/mlir/Conversion/SPIRVCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/SPIRVToLLVM"
+   ],
+   "id": "conversion.SPIRVToLLVM",
+   "source": "mlir/include/mlir/Conversion/SPIRVToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/ShapeToStandard"
+   ],
+   "id": "conversion.ShapeToStandard",
+   "source": "mlir/include/mlir/Conversion/ShapeToStandard",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/ShardToMPI"
+   ],
+   "id": "conversion.ShardToMPI",
+   "source": "mlir/include/mlir/Conversion/ShardToMPI",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "fallback",
+   "covers": [
+    "conversion/TensorToLinalg"
+   ],
+   "id": "conversion.TensorToLinalg",
+   "source": "mlir/include/mlir/Conversion/TensorToLinalg",
+   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/TensorToSPIRV"
+   ],
+   "id": "conversion.TensorToSPIRV",
+   "source": "mlir/include/mlir/Conversion/TensorToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/TosaToArith"
+   ],
+   "id": "conversion.TosaToArith",
+   "source": "mlir/include/mlir/Conversion/TosaToArith",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/TosaToLinalg"
+   ],
+   "id": "conversion.TosaToLinalg",
+   "source": "mlir/include/mlir/Conversion/TosaToLinalg",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/TosaToMLProgram"
+   ],
+   "id": "conversion.TosaToMLProgram",
+   "source": "mlir/include/mlir/Conversion/TosaToMLProgram",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/TosaToSCF"
+   ],
+   "id": "conversion.TosaToSCF",
+   "source": "mlir/include/mlir/Conversion/TosaToSCF",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/TosaToSPIRVTosa"
+   ],
+   "id": "conversion.TosaToSPIRVTosa",
+   "source": "mlir/include/mlir/Conversion/TosaToSPIRVTosa",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "decision-needed",
+   "covers": [
+    "conversion/TosaToTensor"
+   ],
+   "id": "conversion.TosaToTensor",
+   "source": "mlir/include/mlir/Conversion/TosaToTensor",
+   "unknownSource": "boundary/meta dialect decision pending"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/UBToLLVM"
+   ],
+   "id": "conversion.UBToLLVM",
+   "source": "mlir/include/mlir/Conversion/UBToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/UBToSPIRV"
+   ],
+   "id": "conversion.UBToSPIRV",
+   "source": "mlir/include/mlir/Conversion/UBToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToAMX"
+   ],
+   "id": "conversion.VectorToAMX",
+   "source": "mlir/include/mlir/Conversion/VectorToAMX",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToArmSME"
+   ],
+   "id": "conversion.VectorToArmSME",
+   "source": "mlir/include/mlir/Conversion/VectorToArmSME",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToGPU"
+   ],
+   "id": "conversion.VectorToGPU",
+   "source": "mlir/include/mlir/Conversion/VectorToGPU",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToGPUCommon"
+   ],
+   "id": "conversion.VectorToGPUCommon",
+   "source": "mlir/include/mlir/Conversion/VectorToGPUCommon",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToLLVM"
+   ],
+   "id": "conversion.VectorToLLVM",
+   "source": "mlir/include/mlir/Conversion/VectorToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToNVGPU"
+   ],
+   "id": "conversion.VectorToNVGPU",
+   "source": "mlir/include/mlir/Conversion/VectorToNVGPU",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToSCF"
+   ],
+   "id": "conversion.VectorToSCF",
+   "source": "mlir/include/mlir/Conversion/VectorToSCF",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToSPIRV"
+   ],
+   "id": "conversion.VectorToSPIRV",
+   "source": "mlir/include/mlir/Conversion/VectorToSPIRV",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/VectorToXeGPU"
+   ],
+   "id": "conversion.VectorToXeGPU",
+   "source": "mlir/include/mlir/Conversion/VectorToXeGPU",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/XeGPUToXeVM"
+   ],
+   "id": "conversion.XeGPUToXeVM",
+   "source": "mlir/include/mlir/Conversion/XeGPUToXeVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "conversion",
+   "classification": "out-of-scope",
+   "covers": [
+    "conversion/XeVMToLLVM"
+   ],
+   "id": "conversion.XeVMToLLVM",
+   "source": "mlir/include/mlir/Conversion/XeVMToLLVM",
+   "unknownSource": "low-level target conversion"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Argument.h"
+   ],
+   "id": "tablegen.Argument",
+   "source": "mlir/include/mlir/TableGen/Argument.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/AttrOrTypeDef.h"
+   ],
+   "id": "tablegen.AttrOrTypeDef",
+   "source": "mlir/include/mlir/TableGen/AttrOrTypeDef.h"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Attribute.h"
+   ],
+   "id": "tablegen.Attribute",
+   "source": "mlir/include/mlir/TableGen/Attribute.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Builder.h"
+   ],
+   "id": "tablegen.Builder",
+   "source": "mlir/include/mlir/TableGen/Builder.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Class.h"
+   ],
+   "id": "tablegen.Class",
+   "source": "mlir/include/mlir/TableGen/Class.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/CodeGenHelpers.h"
+   ],
+   "id": "tablegen.CodeGenHelpers",
+   "source": "mlir/include/mlir/TableGen/CodeGenHelpers.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Constraint.h"
+   ],
+   "id": "tablegen.Constraint",
+   "source": "mlir/include/mlir/TableGen/Constraint.h"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Dialect.h"
+   ],
+   "id": "tablegen.Dialect",
+   "source": "mlir/include/mlir/TableGen/Dialect.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/EnumInfo.h"
+   ],
+   "id": "tablegen.EnumInfo",
+   "source": "mlir/include/mlir/TableGen/EnumInfo.h"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Format.h"
+   ],
+   "id": "tablegen.Format",
+   "source": "mlir/include/mlir/TableGen/Format.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/GenInfo.h"
+   ],
+   "id": "tablegen.GenInfo",
+   "source": "mlir/include/mlir/TableGen/GenInfo.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/GenNameParser.h"
+   ],
+   "id": "tablegen.GenNameParser",
+   "source": "mlir/include/mlir/TableGen/GenNameParser.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Interfaces.h"
+   ],
+   "id": "tablegen.Interfaces",
+   "source": "mlir/include/mlir/TableGen/Interfaces.h"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Operator.h"
+   ],
+   "id": "tablegen.Operator",
+   "source": "mlir/include/mlir/TableGen/Operator.h"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Pass.h"
+   ],
+   "id": "tablegen.Pass",
+   "source": "mlir/include/mlir/TableGen/Pass.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Pattern.h"
+   ],
+   "id": "tablegen.Pattern",
+   "source": "mlir/include/mlir/TableGen/Pattern.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Predicate.h"
+   ],
+   "id": "tablegen.Predicate",
+   "source": "mlir/include/mlir/TableGen/Predicate.h",
+   "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Property.h"
+   ],
+   "id": "tablegen.Property",
+   "source": "mlir/include/mlir/TableGen/Property.h"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Region.h"
+   ],
+   "id": "tablegen.Region",
+   "source": "mlir/include/mlir/TableGen/Region.h"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/SideEffects.h"
+   ],
+   "id": "tablegen.SideEffects",
+   "source": "mlir/include/mlir/TableGen/SideEffects.h"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Successor.h"
+   ],
+   "id": "tablegen.Successor",
+   "source": "mlir/include/mlir/TableGen/Successor.h"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
+   "counterpart": "tools/ingest.py",
+   "covers": [
+    "tablegen/Trait.h"
+   ],
+   "id": "tablegen.Trait",
+   "source": "mlir/include/mlir/TableGen/Trait.h"
+  },
+  {
+   "category": "structure",
+   "classification": "opaque-boundary",
+   "covers": [
+    "tablegen/Type.h"
+   ],
+   "id": "tablegen.Type",
+   "source": "mlir/include/mlir/TableGen/Type.h",
+   "unknownSource": "ODS class not fully interpreted"
+  }
+ ],
+ "snapshot": "b4b0ff22"
+}

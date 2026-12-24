@@ -276,6 +276,41 @@ where
           | inl hx => subst hx; exact (Verdict.and_accept_iff.mp ih.1).2
           | inr hx => exact ih.2 x hx⟩
 
+/-- Mechanism-level classification, finer than declaration-level
+`LedgerClass`: `modeled` claims a kernel definition or judgment, not
+`exact` declaration coverage. `decisionNeeded` is accounted but
+unresolved scope; it is unknown, never accept, and no tool resolves it
+on the user's behalf. -/
+inductive MechanismClass where
+  | modeled
+  | opaqueBoundary
+  | fallback
+  | outOfScope
+  | decisionNeeded
+deriving DecidableEq, Repr
+
+/-- Consistency of one mechanism-ledger entry: `modeled` requires a
+counterpart, every other class requires a recorded reason, and
+`decisionNeeded` is unknown even when fully recorded. -/
+def mechanismVerdict (cls : MechanismClass) (counterpart : Option String)
+    (reason : Option String) : Verdict :=
+  match cls with
+  | .modeled => if counterpart.isSome then .accept else .reject
+  | .decisionNeeded => if reason.isSome then .unknown else .reject
+  | _ => if reason.isSome then .accept else .reject
+
+theorem mechanismVerdict_modeled_no_counterpart {r : Option String} :
+    mechanismVerdict .modeled none r = .reject := rfl
+
+theorem mechanismVerdict_decisionNeeded_ne_accept {c r : Option String} :
+    mechanismVerdict .decisionNeeded c r ≠ .accept := by
+  unfold mechanismVerdict
+  cases r <;> simp
+
+theorem mechanismVerdict_opaque_no_reason {c : Option String} :
+    mechanismVerdict .opaqueBoundary c none = .reject := rfl
+
+#print axioms mechanismVerdict_decisionNeeded_ne_accept
 #print axioms silentDrops_eq_nil_iff
 #print axioms reconciliationVerdict_accept
 #print axioms reconciliationVerdict_reject_of_silent_drop

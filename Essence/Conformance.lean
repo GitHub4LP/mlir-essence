@@ -643,6 +643,39 @@ def regionBindingVerdicts (check : RegionSlot → Region → Verdict) :
     List RegionSlot → List Region → List Verdict :=
   slotBindingVerdicts RegionSlot.arity check
 
+/-- Every feasible binding of actual items to declared slots, as
+the run of items each slot expands to, in slot order. This is the
+group-level companion of `slotBindingVerdicts` for obligations
+over a whole slot run (a variadic agreement trait); the same
+binding discipline applies, so callers combine per-binding verdicts
+with `bindingsVerdict` rather than guessing one binding. No
+feasible binding yields the empty list. -/
+def slotRunBindings {α β : Type} (arityOf : α → SlotArity) :
+    List α → List β → List (List (List β))
+  | [], [] => [[]]
+  | [], _ :: _ => []
+  | slot :: rest, items =>
+      match arityOf slot with
+      | .single =>
+          match items with
+          | [] => []
+          | r :: rs =>
+              (slotRunBindings arityOf rest rs).map ([r] :: ·)
+      | .optional =>
+          (slotRunBindings arityOf rest items).map ([] :: ·) ++
+            match items with
+            | [] => []
+            | r :: rs =>
+                (slotRunBindings arityOf rest rs).map ([r] :: ·)
+      | .variadic =>
+          (List.range (items.length + 1)).flatMap (fun k =>
+            (slotRunBindings arityOf rest (items.drop k)).map
+              ((items.take k) :: ·))
+      | .variadicOfVariadic _ =>
+          (List.range (items.length + 1)).flatMap (fun k =>
+            (slotRunBindings arityOf rest (items.drop k)).map
+              ((items.take k) :: ·))
+
 /-- Combine binding verdicts. No feasible binding rejects. Acceptance
 requires every feasible binding to accept and rejection requires
 every feasible binding to reject; bindings that split, or a binding

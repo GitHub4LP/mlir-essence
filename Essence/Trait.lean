@@ -102,6 +102,18 @@ def coreTraitRegistry : TraitRegistry where
     , .plain "SingleBlock" .structural "OpBase.td"
     , .plain "NoTerminator" .structural "OpBase.td"
     , .plain "NoRegionArguments" .structural "OpBase.td"
+    -- Region kind (RegionKindInterface.td/.h): this trait determines
+    -- every region of the operation to be a graph region. Absence of
+    -- the trait determines nothing: an operation may implement
+    -- RegionKindInterface in C++ without declaring it in ODS, so
+    -- region kind stays unknown rather than defaulting to SSACFG.
+    , { name := "HasOnlyGraphRegion"
+        kind := .structural
+        regionKind := some .graph
+        effects := none
+        speculatable := none
+        interfaces := []
+        provenance := "RegionKindInterface.td" }
     , { name := "AttrSizedOperandSegments"
         kind := .structural
         regionKind := none
@@ -120,6 +132,22 @@ def coreTraitRegistry : TraitRegistry where
         generatedAttrs :=
           [⟨"resultSegmentSizes", ⟨false, none⟩, .top⟩]
         provenance := "OpBase.td" }
+    -- Same-type obligations are enforced by the well-formedness
+    -- judgment over carried operand/result types; registration without
+    -- that enforcement would let a violating instance accept.
+    , .plain "SameTypeOperands" .structural "OpBase.td"
+    , .plain "SameOperandsAndResultType" .structural
+        "InferTypeOpInterface.td"
+    -- Shape/element obligations are enforced by the shaped-type
+    -- judgment over carried types (compatibility, not equality;
+    -- dialect shapedness unknown). `Elementwise` and its mappable
+    -- family are not registered: they are semantic promises over an
+    -- interface, not obligations this judgment decides.
+    , .plain "SameOperandsShape" .structural "OpBase.td"
+    , .plain "SameOperandsAndResultShape" .structural "OpBase.td"
+    , .plain "SameOperandsElementType" .structural "OpBase.td"
+    , .plain "SameOperandsAndResultElementType" .structural
+        "OpBase.td"
     , .plain "SameVariadicOperandSize" .structural "OpBase.td"
     , .plain "SameVariadicResultSize" .structural "OpBase.td"
     , .plain "Commutative" .promise "OpBase.td"
@@ -205,14 +233,49 @@ determination, so summary speculatability stays unknown unless an
 impl-trait contract determines it. `MemoryEffectOpInterface` declared
 without a static effect list likewise contributes no effect
 determination; the static-effects declaration is the exact channel.
-Absence of a contribution becomes an explicit unknown summary, while a
-substantive unknown contribution (recursive effects) still absorbs. -/
+`AlignmentAttrOpInterface` capability is likewise per-instance: the
+summary claim stays unknown, and the determined answer is the
+`Essence.Alignment` judgment over schema and instance, whose checking
+verdict is separate from capability. `BranchOpInterface` and
+`CastOpInterface` are likewise per-instance: forwarding split and
+cast compatibility are opaque bodies named in `Essence.BranchCast`,
+whose checking verdicts are separate from capability.
+`RegionBranchOpInterface` and `RegionBranchTerminatorOpInterface`
+are likewise per-instance: region edge structure is per-operation
+behavior judged in `Essence.RegionBranch`, reusing the declared
+yield edges of `Essence.Yield`. `InParallelOpInterface` is likewise
+per-instance: its structural checking verdict is
+`Essence.InParallel`, while yielding-operation capability remains
+per-operation behavior. `CallOpInterface` and
+`CallableOpInterface` are likewise per-instance: callee identity,
+resolution, and forwarded-range selection are capability judged
+only over declared structure in `Essence.Call`, which also derives
+the call-declaration supply from declared membership. Registration
+without those judgments would be an empty contract. Absence of a contribution becomes
+an explicit unknown summary, while a substantive unknown contribution
+(recursive effects) still absorbs. -/
 def coreInterfaceRegistry : InterfaceRegistry where
   contracts :=
     [ ⟨⟨.op, ⟨"mlir", "ConditionallySpeculatable"⟩⟩, .unknown, none,
         none, "SideEffectInterfaces.td"⟩
     , ⟨⟨.op, ⟨"mlir", "MemoryEffectOpInterface"⟩⟩, .unknown,
-        none, none, "SideEffectInterfaces.td"⟩ ]
+        none, none, "SideEffectInterfaces.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "AlignmentAttrOpInterface"⟩⟩, .unknown,
+        none, none, "AlignmentAttrInterface.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "BranchOpInterface"⟩⟩, .unknown,
+        none, none, "ControlFlowInterfaces.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "CastOpInterface"⟩⟩, .unknown,
+        none, none, "CastInterfaces.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "RegionBranchOpInterface"⟩⟩, .unknown,
+        none, none, "ControlFlowInterfaces.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "RegionBranchTerminatorOpInterface"⟩⟩,
+        .unknown, none, none, "ControlFlowInterfaces.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "InParallelOpInterface"⟩⟩, .unknown,
+        none, none, "ParallelCombiningOpInterface.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "CallOpInterface"⟩⟩, .unknown,
+        none, none, "CallInterfaces.td"⟩
+    , ⟨⟨.op, ⟨"mlir", "CallableOpInterface"⟩⟩, .unknown,
+        none, none, "CallInterfaces.td"⟩ ]
 
 theorem coreInterfaceRegistry_unique :
     coreInterfaceRegistry.uniqueVerdict = .accept := by decide
