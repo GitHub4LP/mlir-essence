@@ -104,9 +104,9 @@ def coreTraitRegistry : TraitRegistry where
     , .plain "NoRegionArguments" .structural "OpBase.td"
     -- Region kind (RegionKindInterface.td/.h): this trait determines
     -- every region of the operation to be a graph region. Absence of
-    -- the trait determines nothing: an operation may implement
-    -- RegionKindInterface in C++ without declaring it in ODS, so
-    -- region kind stays unknown rather than defaulting to SSACFG.
+    -- the trait alone determines nothing; SSACFG evidence requires a
+    -- complete closed trait list claiming no RegionKindInterface
+    -- (`Essence.regionKindEvidence`).
     , { name := "HasOnlyGraphRegion"
         kind := .structural
         regionKind := some .graph
@@ -140,9 +140,18 @@ def coreTraitRegistry : TraitRegistry where
         "InferTypeOpInterface.td"
     -- Shape/element obligations are enforced by the shaped-type
     -- judgment over carried types (compatibility, not equality;
-    -- dialect shapedness unknown). `Elementwise` and its mappable
-    -- family are not registered: they are semantic promises over an
-    -- interface, not obligations this judgment decides.
+    -- dialect shapedness unknown). `Elementwise` is structural: its
+    -- verifier body is the obligation judged in
+    -- `Essence.Elementwise` and enforced by well-formedness. Its
+    -- mappable family (`Scalarizable`, `Vectorizable`,
+    -- `Tensorizable`) are semantic promises over that dependent
+    -- trait: trusted declaration claims recorded in the summary,
+    -- imposing no per-instance obligation beyond the dependence and
+    -- never discharging the `Elementwise` obligation.
+    , .plain "Elementwise" .structural "OpBase.td"
+    , .plain "Scalarizable" .promise "OpBase.td"
+    , .plain "Vectorizable" .promise "OpBase.td"
+    , .plain "Tensorizable" .promise "OpBase.td"
     , .plain "SameOperandsShape" .structural "OpBase.td"
     , .plain "SameOperandsAndResultShape" .structural "OpBase.td"
     , .plain "SameOperandsElementType" .structural "OpBase.td"
@@ -150,6 +159,38 @@ def coreTraitRegistry : TraitRegistry where
         "OpBase.td"
     , .plain "SameVariadicOperandSize" .structural "OpBase.td"
     , .plain "SameVariadicResultSize" .structural "OpBase.td"
+    -- Placement traits name parent/ancestor operations by C++ class
+    -- name; the obligation is enforced by well-formedness over the
+    -- ancestor chain and captured class names. `ReturnLike` is a
+    -- trait list whose native member's verifier static-asserts
+    -- terminator, zero results, and zero successors; the instance
+    -- obligation is enforced by well-formedness.
+    , .plain "HasParent" .structural "OpBase.td"
+    , .plain "HasAncestor" .structural "OpBase.td"
+    , .plain "ReturnLike" .structural "ControlFlowInterfaces.td"
+    , .plain "TokenProducerTrait" .structural "OpBase.td"
+    , .plain "TokenConsumerTrait" .structural "OpBase.td"
+    -- Symbol storage/table markings (SymbolInterfaces.td): the name
+    -- and visibility live in inherent attributes and the table
+    -- judgment is `Essence.SymbolTable.verdict` with exchange-level
+    -- name/visibility checking; the markings themselves impose no
+    -- further per-instance obligation.
+    , .plain "SymbolName" .structural "SymbolInterfaces.td"
+    , .plain "SymbolVisibility" .structural "SymbolInterfaces.td"
+    , .plain "SymbolTable" .structural "SymbolInterfaces.td"
+    -- Scope traits (`OpDefinition.h`, pinned snapshot): both carry a
+    -- `verifyTrait` whose only content is a compile-time assertion
+    -- that the operation has one or more regions, returning success
+    -- per instance. The declaration obligation — a schema declaring
+    -- no region slot cannot carry either trait — is enforced by
+    -- well-formedness; there is no further per-instance obligation.
+    -- `MemRefsNormalizable` is an empty trait class with no
+    -- `verifyTrait`: a semantic promise that the operation can be
+    -- safely normalized in the presence of non-identity memref maps,
+    -- recorded in the summary, deciding no instance.
+    , .plain "AffineScope" .structural "OpBase.td"
+    , .plain "AutomaticAllocationScope" .structural "OpBase.td"
+    , .plain "MemRefsNormalizable" .promise "OpBase.td"
     , .plain "Commutative" .promise "OpBase.td"
     , .plain "Idempotent" .promise "OpBase.td"
     , .plain "Involution" .promise "OpBase.td"
@@ -203,6 +244,10 @@ structure InterfaceContract where
   effects : Option EffectSummary
   speculatable : Option Verdict
   provenance : String
+  /-- The interface verifier body is modeled by a kernel judgment.
+  Registration alone never sets this: a contract whose verifier is
+  still opaque keeps the `interface-verify-opaque` downgrade. -/
+  verifyModeled : Bool := false
 deriving Repr
 
 structure InterfaceRegistry where
@@ -250,32 +295,87 @@ per-operation behavior. `CallOpInterface` and
 `CallableOpInterface` are likewise per-instance: callee identity,
 resolution, and forwarded-range selection are capability judged
 only over declared structure in `Essence.Call`, which also derives
-the call-declaration supply from declared membership. Registration
+the call-declaration supply from declared membership. `LinalgStructuredInterface` is likewise per-instance: indexing
+maps, iterator types, and scalar assignments are judged in
+`Essence.Linalg`, while shapes-to-loops inversion remains opaque
+capability. Registration
 without those judgments would be an empty contract. Absence of a contribution becomes
 an explicit unknown summary, while a substantive unknown contribution
 (recursive effects) still absorbs. -/
 def coreInterfaceRegistry : InterfaceRegistry where
   contracts :=
     [ ⟨⟨.op, ⟨"mlir", "ConditionallySpeculatable"⟩⟩, .unknown, none,
-        none, "SideEffectInterfaces.td"⟩
+        none, "SideEffectInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "MemoryEffectOpInterface"⟩⟩, .unknown,
-        none, none, "SideEffectInterfaces.td"⟩
+        none, none, "SideEffectInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "AlignmentAttrOpInterface"⟩⟩, .unknown,
-        none, none, "AlignmentAttrInterface.td"⟩
+        none, none, "AlignmentAttrInterface.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "BranchOpInterface"⟩⟩, .unknown,
-        none, none, "ControlFlowInterfaces.td"⟩
+        none, none, "ControlFlowInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "CastOpInterface"⟩⟩, .unknown,
-        none, none, "CastInterfaces.td"⟩
+        none, none, "CastInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "RegionBranchOpInterface"⟩⟩, .unknown,
-        none, none, "ControlFlowInterfaces.td"⟩
+        none, none, "ControlFlowInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "RegionBranchTerminatorOpInterface"⟩⟩,
-        .unknown, none, none, "ControlFlowInterfaces.td"⟩
+        .unknown, none, none, "ControlFlowInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "InParallelOpInterface"⟩⟩, .unknown,
-        none, none, "ParallelCombiningOpInterface.td"⟩
+        none, none, "ParallelCombiningOpInterface.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "CallOpInterface"⟩⟩, .unknown,
-        none, none, "CallInterfaces.td"⟩
+        none, none, "CallInterfaces.td", false⟩
     , ⟨⟨.op, ⟨"mlir", "CallableOpInterface"⟩⟩, .unknown,
-        none, none, "CallInterfaces.td"⟩ ]
+        none, none, "CallInterfaces.td", false⟩
+    , ⟨⟨.op, ⟨"linalg", "LinalgStructuredInterface"⟩⟩, .unknown,
+        none, none, "LinalgInterfaces.td", false⟩
+    , ⟨⟨.op, ⟨"mlir", "DestinationStyleOpInterface"⟩⟩, .unknown,
+        none, none, "DestinationStyleOpInterface.td", false⟩
+    -- The symbol verifier body is declaration data modeled by
+    -- `Essence.symbolCheckingVerdict`; capability hooks may be
+    -- overridden per operation, so summary capability stays unknown.
+    -- The function verifier body is modeled by
+    -- `Essence.functionCheckingVerdict`; the symbol-user verifier
+    -- (`verifySymbolUses`) is a C++ body and keeps its downgrade.
+    , { id := ⟨.op, ⟨"mlir", "SymbolOpInterface"⟩⟩
+        capability := .unknown
+        effects := none
+        speculatable := none
+        provenance := "SymbolInterfaces.td"
+        verifyModeled := true }
+    , ⟨⟨.op, ⟨"mlir", "SymbolUserOpInterface"⟩⟩, .unknown,
+        none, none, "SymbolInterfaces.td", false⟩
+    , { id := ⟨.op, ⟨"mlir", "FunctionOpInterface"⟩⟩
+        capability := .unknown
+        effects := none
+        speculatable := none
+        provenance := "FunctionInterfaces.td"
+        verifyModeled := true }
+    -- `RegionKindInterface` and `OpAsmOpInterface` have no verifier;
+    -- their capability bodies are per-operation behavior judged at
+    -- the determined corners in `Essence.OpAsm` (registered absence
+    -- and the graph trait for region kind, alias and result-pack
+    -- shape for OpAsm naming), so summary capability stays unknown.
+    , ⟨⟨.op, ⟨"mlir", "RegionKindInterface"⟩⟩, .unknown,
+        none, none, "RegionKindInterface.td", false⟩
+    , ⟨⟨.op, ⟨"mlir", "OpAsmOpInterface"⟩⟩, .unknown,
+        none, none, "OpAsmInterface.td", false⟩
+    -- `DLTIQueryOpInterface` declares no verifier; its default
+    -- query/update implementations read the inherent `dlti`
+    -- attribute, which is scoped environment data. Capability
+    -- (which keys answer) is per-instance and stays unknown.
+    , ⟨⟨.op, ⟨"mlir", "DLTIQueryOpInterface"⟩⟩, .unknown,
+        none, none, "DLTIOpInterfaces.td", false⟩
+    -- The arith flag interfaces are likewise per-instance: their
+    -- default accessors read a named inherent attribute, judged
+    -- in `Essence.ArithFlags`, so summary capability stays
+    -- unknown and checking is separate from capability.
+    , ⟨⟨.op, ⟨"mlir.arith", "ArithFastMathInterface"⟩⟩, .unknown,
+        none, none, "ArithOpsInterfaces.td", false⟩
+    , ⟨⟨.op, ⟨"mlir.arith",
+        "ArithIntegerOverflowFlagsInterface"⟩⟩, .unknown,
+        none, none, "ArithOpsInterfaces.td", false⟩
+    , ⟨⟨.op, ⟨"mlir.arith", "ArithRoundingModeInterface"⟩⟩,
+        .unknown, none, none, "ArithOpsInterfaces.td", false⟩
+    , ⟨⟨.op, ⟨"mlir.arith", "ArithNonNegFlagInterface"⟩⟩,
+        .unknown, none, none, "ArithOpsInterfaces.td", false⟩ ]
 
 theorem coreInterfaceRegistry_unique :
     coreInterfaceRegistry.uniqueVerdict = .accept := by decide

@@ -314,7 +314,7 @@ example :
     let id : CtorId := ⟨"example", "callee"⟩
     let ctx : DeclarationContext :=
       ⟨⟨[⟨id, ⟨[], [], [], [], [], [], .top⟩, "example",
-          .opaqueBoundary ["example"]⟩]⟩,
+          ⟨.inexact ["example"], .modeled⟩, none, none, none⟩]⟩,
        ⟨[⟨id,
           ⟨[], [⟨callableInterfaceId, .declared, .accept, .unknown,
             .unknown, "CallInterfaces.td"⟩],

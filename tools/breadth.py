@@ -65,7 +65,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import differential  # noqa: E402
 import ingest  # noqa: E402
+import linalg_yaml  # noqa: E402
 import inventory as inv  # noqa: E402
+import tdparse  # noqa: E402
 
 
 # ODS bits providing fold/canonicalize hooks, mirroring
@@ -244,7 +246,7 @@ def main(argv: list[str]) -> int:
         ingest_report = json.loads(ingest_proc.stdout)
         ledger = json.loads(Path(ledger_path).read_text())["ledger"]
 
-        files, pass_files = differential.in_scope_td_files(td_root)
+        files, excluded_files = differential.in_scope_td_files(td_root)
         schemas_path = str(Path(tmp) / "schemas.json")
         interpret_proc = subprocess.run(
             [sys.executable, str(here / "interpret.py"), str(td_root),
@@ -252,6 +254,11 @@ def main(argv: list[str]) -> int:
             capture_output=True, text=True, timeout=1800)
         interpret_report = json.loads(interpret_proc.stdout)
         schemas = json.loads(Path(schemas_path).read_text())["schemas"]
+        # Generated declarations whose source is YAML enter the same
+        # schema set; a handwritten identity of the same name wins and
+        # the overlap is reported, never merged silently.
+        schemas, generated_overlap = \
+            linalg_yaml.merge_generated(schemas, td_root)
 
         terms_path = str(Path(tmp) / "terms.json")
         terms_proc = subprocess.run(
@@ -304,7 +311,9 @@ def main(argv: list[str]) -> int:
         "ingestion": ingest_report,
         "interpretation": {
             "files": len(files),
-            "passDeclarationFilesExcluded": pass_files,
+            "excludedFiles": excluded_files,
+            "missingGeneratedIncludes":
+                tdparse.missing_generated_includes(td_root, files),
             "duplicateIdentities": sorted(
                 identity for identity, count in Counter(
                     f"{s['dialect']}.{s['mnemonic']}"
@@ -342,6 +351,17 @@ def main(argv: list[str]) -> int:
             ledger_terms, interpreted_terms),
         "enumIdentityReconciliation": identity_reconciliation(
             ledger_enums, interpreted_enums),
+        "generatedDeclarations": {
+            "source": linalg_yaml.YAML_REL,
+            "identities": sorted(
+                f"{s['dialect']}.{s['mnemonic']}" for s in schemas
+                if s.get("generatedFrom") == "yaml"),
+            "dpsInitSlotIdentities": sorted(
+                f"{s['dialect']}.{s['mnemonic']}" for s in schemas
+                if s.get("generatedFrom") == "yaml"
+                and s.get("dpsInitSlot")),
+            "overlapWithHandwritten": generated_overlap,
+        },
         "hookRegistry": hook_reconciliation(td_root, ledger, schemas),
         "successorContracts": successor_contract_reconciliation(schemas),
         "callSupply": call_supply(schemas),

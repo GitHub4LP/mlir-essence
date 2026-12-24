@@ -28,9 +28,12 @@ type interface without the kernel knowing, so its shapedness and
 element type are `unknown`, never guessed scalar. Identical terms
 agree regardless: the same type is shape-compatible with itself and
 has the same element type as itself, whatever it turns out to be.
-Scalable vector dimensions are outside the exchange grammar, so no
-scalable shape reaches this judgment; text carrying one stays
-unknown at elaboration rather than being decided here.
+Scalable vector dimensions carry a known size times the runtime
+scalable factor. Upstream `getShape()` reports the size alone, so
+shape compatibility and shape equality compare sizes and do not
+distinguish a scalable dimension from a fixed one of the same
+size; the scalable flag itself is decided by the vector class
+predicates, not here.
 -/
 
 namespace Essence
@@ -53,6 +56,7 @@ def isDimTerm : Term → Bool
   | .int _ => true
   | .ctor .type ⟨"builtin", "dynamic"⟩ [] => true
   | .ctor .type ⟨"builtin", "unranked"⟩ [] => true
+  | .ctor .type ⟨"builtin", "scalable"⟩ [.int _] => true
   | _ => false
 
 def isUnrankedDim : Term → Bool
@@ -102,14 +106,43 @@ def termEqVerdict (a b : Term) : Verdict :=
   else if a.isGround && b.isGround then .reject
   else .unknown
 
-/-- One dimension pair: dynamic is compatible with anything, static
-sizes must agree, anything else is unresolved. -/
+/-- The size `getShape()` reports for a dimension: the static
+size, or a scalable dimension's known multiplier. Dynamic and
+unranked dimensions have no size. -/
+def dimSize : Term → Option Int
+  | .int n => some n
+  | .ctor .type ⟨"builtin", "scalable"⟩ [.int n] => some n
+  | _ => none
+
+/-- One dimension pair: dynamic is compatible with anything, sizes
+must agree, anything else is unresolved. -/
 def dimVerdict (a b : Term) : Verdict :=
   match a, b with
   | .ctor .type ⟨"builtin", "dynamic"⟩ [], _ => .accept
   | _, .ctor .type ⟨"builtin", "dynamic"⟩ [] => .accept
-  | .int m, .int n => if m = n then .accept else .reject
-  | _, _ => .unknown
+  | _, _ =>
+      match dimSize a, dimSize b with
+      | some m, some n => if m = n then .accept else .reject
+      | _, _ => .unknown
+
+/-- Dimension equality under `getShape()`: sizes equal, dynamic
+only equal to dynamic, the scalable flag invisible. -/
+def dimEqVerdict (a b : Term) : Verdict :=
+  match a, b with
+  | .ctor .type ⟨"builtin", "dynamic"⟩ [],
+      .ctor .type ⟨"builtin", "dynamic"⟩ [] => .accept
+  | .ctor .type ⟨"builtin", "dynamic"⟩ [], _ =>
+      match dimSize b with
+      | some _ => .reject
+      | none => .unknown
+  | _, .ctor .type ⟨"builtin", "dynamic"⟩ [] =>
+      match dimSize a with
+      | some _ => .reject
+      | none => .unknown
+  | _, _ =>
+      match dimSize a, dimSize b with
+      | some m, some n => if m = n then .accept else .reject
+      | _, _ => .unknown
 
 /-- Dimension lists of equal rank, pairwise. Rank mismatch is a
 definite incompatibility, decided by the caller. -/
@@ -168,7 +201,7 @@ def shapeEqVerdict (a b : Term) : Verdict :=
   | .ranked dims₁ _, .ranked dims₂ _ =>
       if dims₁.length ≠ dims₂.length then .reject
       else allVerdict ((dims₁.zip dims₂).map
-        (fun p => termEqVerdict p.1 p.2))
+        (fun p => dimEqVerdict p.1 p.2))
   | .unranked _, .unranked _ => .accept
   | .scalar, _ => .reject
   | _, .scalar => .reject
@@ -234,6 +267,42 @@ def allShapeEqVerdict (carried : List (Option Term)) : Verdict :=
 def allTypesVerdict (carried : List (Option Term)) : Verdict :=
   allVerdictOf termEqVerdict carried
 
+/-- Tensor dimensions of a carried type under the
+`SameInputOutputTensorDims` operator (`ArithOps.td`, pinned
+snapshot): a ranked tensor contributes its shape, every known
+non-tensor type contributes the empty shape, and an unranked
+tensor or undecided shapedness is unknown rather than guessed
+from the upstream shape accessor's convention. -/
+def tensorDims : Term → Option (List Term)
+  | .ctor .type ⟨"builtin", "tensor"⟩
+      (.ctor .type ⟨"builtin", "shape"⟩ dims :: _ :: _) =>
+      if dims.all isDimTerm && !dims.any isUnrankedDim then
+        some dims
+      else none
+  | t =>
+      match view t with
+      | .ranked _ _ => some []
+      | .unranked _ => some []
+      | .scalar => some []
+      | .unknown => none
+
+/-- Tensor-dimension agreement of two carried types: dimension
+lists equal elementwise under `getShape()` equality, so a dynamic
+dimension equals only a dynamic dimension. -/
+def tensorDimsVerdict (a b : Term) : Verdict :=
+  if a.beq b then .accept
+  else
+    match tensorDims a, tensorDims b with
+    | some dims₁, some dims₂ =>
+        if dims₁.length ≠ dims₂.length then .reject
+        else allVerdict ((dims₁.zip dims₂).map
+          (fun p => dimEqVerdict p.1 p.2))
+    | _, _ => .unknown
+
+/-- Tensor-dimension agreement over all carried types. -/
+def allTensorDimsVerdict (carried : List (Option Term)) : Verdict :=
+  allVerdictOf tensorDimsVerdict carried
+
 theorem shapeVerdict_refl (t : Term) : shapeVerdict t t = .accept := by
   simp [shapeVerdict, Term.beq_refl]
 
@@ -250,6 +319,13 @@ private def tensorOf (dims : List Term) (e : Term) : Term :=
 
 private def f32 : Term := .ctor .type ⟨"builtin", "f32"⟩ []
 private def i32 : Term := .ctor .type ⟨"builtin", "i32"⟩ []
+private def vectorOf (dims : List Term) (e : Term) : Term :=
+  .ctor .type ⟨"builtin", "vector"⟩
+    (.ctor .type ⟨"builtin", "shape"⟩ dims :: [e])
+
+private def scalable (n : Int) : Term :=
+  .ctor .type ⟨"builtin", "scalable"⟩ [.int n]
+
 private def dynamic : Term := .ctor .type ⟨"builtin", "dynamic"⟩ []
 private def unranked : Term := .ctor .type ⟨"builtin", "unranked"⟩ []
 
@@ -326,9 +402,31 @@ never a static size, and identical scalars still reject the cast. -/
 
 #guard (allTypesVerdict [some f32, some i32]) == .reject
 
+/- `getShape()` reports a scalable dimension's size alone, so
+compatibility and shape equality do not distinguish it from a
+fixed dimension of the same size; a different size rejects. -/
+#guard (shapeVerdict (vectorOf [scalable 4] f32)
+    (vectorOf [.int 4] f32)) == .accept
+
+#guard (shapeVerdict (vectorOf [scalable 4] f32)
+    (vectorOf [.int 5] f32)) == .reject
+
+#guard (shapeEqVerdict (vectorOf [.int 2, scalable 4] f32)
+    (vectorOf [.int 2, .int 4] i32)) == .accept
+
+#guard (tensorDimsVerdict (tensorOf [.int 4, dynamic] f32)
+    (tensorOf [.int 4, dynamic] i32)) == .accept
+
+#guard (tensorDimsVerdict (tensorOf [.int 4] f32) f32) == .reject
+
+#guard (tensorDimsVerdict f32 i32) == .accept
+
+#guard (tensorDimsVerdict (tensorOf [unranked] f32) f32) == .unknown
+
 #print axioms shapeVerdict_refl
 #print axioms elementVerdict_refl
 
 end Shaped
 
 end Essence
+

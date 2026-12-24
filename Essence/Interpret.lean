@@ -1,5 +1,6 @@
 import Mathlib.Tactic
 import Essence.Trait
+import Essence.Function
 
 /-!
 # Declaration-to-schema interpretation
@@ -16,27 +17,41 @@ data. The compilation is structure-preserving and escape-explicit:
   never a silent default. Region and successor constraints compile
   through the same path as operand, result, and attribute constraints.
 
-`exact` is therefore a theorem-shaped property of the output: it holds
-only when the reason list is empty, which implies the schema formula
-contains no opaque leaf. Ingestion does not solve constraints; it only
-compiles declarations to data.
+Exactness is two-axis (`Exactness`): declaration-exact records that
+the declaration was captured faithfully, body-modeled that the bodies
+behind declared names are modeled. Unqualified `exact` is both, and
+holds only when the reason list is empty, which implies the schema
+formula contains no opaque leaf. Ingestion does not solve constraints;
+it only compiles declarations to data.
 -/
 
 namespace Essence
 
 /-- Raw ODS predicate tree as emitted by ingestion. `cPred` is the C++
-escape leaf; `substLeaves` rewrites leaf text and is not compilable
-without interpreting the substitution. -/
+escape leaf; `substLeaves` and `concat` rewrite leaf text
+(`Constraints.td`) and compile by interpreting the rewrite. -/
 inductive RawPred where
   | cPred (code : String)
   | and (lhs rhs : RawPred)
   | or (lhs rhs : RawPred)
   | neg (child : RawPred)
   | substLeaves (pattern replacement : String) (child : RawPred)
+  | concat (pre suf : String) (child : RawPred)
 deriving Repr
 
+/-- A leaf-text rewrite accumulated from `SubstLeaves` / `Concat`. -/
+inductive LeafRewrite where
+  | subst (pattern replacement : String)
+  | concat (pre suf : String)
+deriving Repr
+
+def LeafRewrite.apply : LeafRewrite → String → String
+  | .subst pattern replacement, code => code.replace pattern replacement
+  | .concat pre suf, code => pre ++ code ++ suf
+
 /-- Raw constraint on a slot: identity plus predicate tree. An anonymous
-constraint has no stable identity and cannot be exact. -/
+constraint's generated name carries no semantics; the slot name and the
+predicate structure are its identity. -/
 structure RawConstraint where
   name : String
   pred : RawPred
@@ -97,7 +112,21 @@ inductive RawTrait where
   | staticEffects (name : String) (effects : List Effect)
   | interfaceTrait (id : InterfaceId) (hasVerify extraClassOf : Bool)
   | other (name : String)
+  /-- A trait with its declared dependent traits (`dependentTraits`
+  in `OpBase.td` / `Interfaces.td`): traits verified before this one
+  and generated into the operation definition alongside it. Their
+  presence is declaration structure, captured recursively; without
+  this capture, trait absence is undetermined. -/
+  | withDependents (trait : RawTrait) (dependents : List RawTrait)
 deriving Repr
+
+namespace RawTrait
+
+def isNative : RawTrait → Bool
+  | .native _ => true
+  | _ => false
+
+end RawTrait
 
 /-- Raw argument/result decorator. A resolved decorator is a per-value
 effect with slot identity; anything else — a non-effect decorator, an
@@ -124,6 +153,41 @@ structure RawOpDecl where
   hooks : List String
   provenance : String
   decorators : List RawDecorator := []
+  /-- Whether ingestion captured the complete trait list, dependent
+  traits included, with every trait classified. Only then is trait
+  absence a declaration fact; the default records no such claim. -/
+  traitsComplete : Bool := false
+  /-- Whether the declaration source carries structured-operation
+  semantics beyond the slot schema. When it does and the semantics
+  was not captured, that loss is a named declaration-axis reason;
+  the interface claim alone does not imply it, since a generic
+  structured operation carries its semantics in instance
+  attributes. -/
+  structuredDeclared : Bool := false
+  /-- Captured structured-operation semantics, carried into the
+  kernel declaration. -/
+  structured : Option Linalg.DeclSemantics := none
+  /-- Operand slot named by an exact `getDpsInitsMutable` definition
+  in the declaration's `extraClassDeclaration`, when ingestion
+  captured one. The hook body stays a body-axis reason; only the
+  designated slot is declaration evidence. -/
+  dpsInitSlot : Option String := none
+  /-- Captured declarative assembly format text, when the declaration
+  carries one. The format is declaration data: its directives name
+  declared slots. A `custom<...>` directive instead names a C++
+  parser/printer body, which stays a body-axis reason. -/
+  assemblyFormat : Option String := none
+  /-- Captured `extraClassDeclaration` text, when the declaration
+  carries one. The text is audited for WF-relevant members
+  (`Essence.extraClassAuditReason`); `none` with the hook present
+  records uncaptured text and keeps the generic WF-blocking
+  reason. -/
+  extraClassDeclaration : Option String := none
+  /-- Captured `extraClassDefinition` text, likewise. -/
+  extraClassDefinition : Option String := none
+  /-- Generated C++ class name, when ingestion captured it; placement
+  traits name parents by this name. -/
+  cppClassName : Option String := none
 deriving Repr
 
 /-- Whether a formula contains no opaque leaf. -/
@@ -131,6 +195,7 @@ def Formula.opaqueFree : Formula → Bool
   | .top => true
   | .bot => true
   | .eq _ _ => true
+  | .check _ _ => true
   | .opaque _ => false
   | .and f g => f.opaqueFree && g.opaqueFree
   | .or f g => f.opaqueFree && g.opaqueFree
@@ -153,41 +218,409 @@ def opaqueDeps (dep : DepScope) : List DepScope :=
   | .parameter i => [.parameter i, .wholeTerm]
   | slot => [slot, .wholeOp]
 
-def compilePred (owner : String) (dep : DepScope) :
+/-- Collapse whitespace runs: ODS emits some predicate text with
+line breaks (`HasAnyRankOfPred`), and the break position is not
+declaration structure. -/
+def collapseWs (code : String) : String :=
+  String.ofList ((code.toList.foldl
+    (fun (acc : List Char × Bool) c =>
+      if c.isWhitespace then
+        if acc.2 then acc else (acc.1 ++ [' '], true)
+      else (acc.1 ++ [c], false)) ([], false)).1)
+
+/-- Strip one pair of parentheses wrapping the whole text, when the
+first parenthesis matches the last character. -/
+def stripOuterParens (code : String) : String :=
+  let chars := code.toList
+  match chars with
+  | '(' :: _ =>
+      let rec depth : List Char → Int → Bool
+        | [], d => d = 0
+        | _ :: [], d => d = 1
+        | '(' :: rest, d => depth rest (d + 1)
+        | ')' :: rest, d => d > 1 && depth rest (d - 1)
+        | _ :: rest, d => depth rest d
+      if chars.getLast? = some ')' && depth chars 0 then
+        String.ofList (chars.drop 1 |>.dropLast)
+      else code
+  | _ => code
+
+/-- Trim spaces from both ends. -/
+def trimSpaces (code : String) : String :=
+  String.ofList ((code.toList.dropWhile (· = ' ')).reverse.dropWhile
+    (· = ' ') |>.reverse)
+
+/-- Text between an exact prefix and suffix, when both match. -/
+def betweenText (pre suf code : String) : Option String :=
+  if pre.toList.isPrefixOf code.toList &&
+      suf.toList.isSuffixOf code.toList &&
+      code.length ≥ pre.length + suf.length then
+    some (String.ofList
+      ((code.toList.drop pre.length).reverse.drop
+        suf.length).reverse)
+  else none
+
+/-- Natural literal text, digits only. -/
+def natText (text : String) : Option Nat :=
+  if !text.isEmpty && text.toList.all Char.isDigit then
+    text.toNat?
+  else none
+
+/-- Integer literal text with optional sign. -/
+def intLiteralText (text : String) : Option Int :=
+  if "-".toList.isPrefixOf text.toList then
+    (natText (String.ofList (text.toList.drop 1))).map (fun n => -(n : Int))
+  else (natText text).map (fun n => (n : Int))
+
+/-- Recognize a compilable `CPred` leaf family by exact text
+reconstruction over the self name ODS substituted (`$_self`, or
+`elementType` / `attr` inside the container lambdas). A look-alike
+leaf — an interface class, an extra conjunct, a computed bound —
+does not match and stays opaque. Fuel bounds lambda nesting. -/
+def parseTermPredFuel : Nat → String → String → Option TermPred
+  | 0, _, _ => none
+  | fuel + 1, self, code =>
+      let code := stripOuterParens (stripOuterParens (trimSpaces (collapseWs code)))
+      -- Negation inside a projection lambda
+      -- (`!elementType.isInteger(0)`): only when the inner leaf
+      -- itself compiles, so `!llvm::is_contained(...)` below is
+      -- not captured here.
+      match (if "!".toList.isPrefixOf code.toList then
+          (parseTermPredFuel fuel self
+            (String.ofList (code.toList.drop 1))).map TermPred.not
+        else none) with
+      | some pred => some pred
+      | none =>
+      -- Shaped-element lambda (`ShapedContainerType`).
+      match betweenText "[](::mlir::Type elementType) { return "
+          "; }(::llvm::cast<::mlir::ShapedType>($_self).getElementType())"
+          code with
+      | some inner =>
+          (parseTermPredFuel fuel "elementType" inner).map .shapedElement
+      | none =>
+      -- Array-element quantification (`ArrayAttrOf`).
+      match betweenText
+          "::llvm::all_of(::llvm::cast<::mlir::ArrayAttr>(attr), [&](::mlir::Attribute attr) { return attr && ("
+          "); })" code <|>
+          betweenText
+          ("::llvm::all_of(::llvm::cast<::mlir::ArrayAttr>(" ++
+            self ++
+            "), [&](::mlir::Attribute attr) { return attr && (")
+          "); })" code with
+      | some inner =>
+          (parseTermPredFuel fuel "attr" inner).map .arrayAll
+      | none =>
+      -- Class membership, including projection forms.
+      match betweenText "::llvm::isa<" (">(" ++ self ++ ")") code with
+      | some className =>
+          if TermPred.classRegistered className then
+            some (.isaClass className)
+          else none
+      | none =>
+      match betweenText "::llvm::isa<"
+          (">(::llvm::cast<::mlir::ComplexType>(" ++ self ++
+            ").getElementType())") code with
+      | some className =>
+          if TermPred.classRegistered className then
+            some (.complexElement (.isaClass className))
+          else none
+      | none =>
+      match betweenText "::llvm::isa<"
+          (">(::llvm::cast<::mlir::TypeAttr>(" ++ self ++
+            ").getValue())") code with
+      | some className =>
+          if TermPred.classRegistered className then
+            some (.typeAttrValue (.isaClass className))
+          else none
+      | none =>
+      match betweenText "::llvm::isa<"
+          (">(::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+            ").getType())") code with
+      | some className =>
+          if TermPred.classRegistered className then
+            some (.intAttrType (.isaClass className))
+          else none
+      | none =>
+      -- Integer-kind queries.
+      if code = self ++ ".isSignlessInteger()" then
+        some (.signlessInteger none)
+      else if code = self ++ ".isSignedInteger()" then
+        some (.signedInteger none)
+      else if code = self ++ ".isUnsignedInteger()" then
+        some (.unsignedInteger none)
+      else if code = self ++ ".isSignlessIntOrIndex()" then
+        some .signlessIntOrIndex
+      else if code = self ++
+          ".hasTrait<::mlir::ValueSemantics>()" then
+        some .hasValueSemantics
+      else if code =
+          "::llvm::cast<::mlir::VectorType>(" ++ self ++
+            ").getScalableDims().back()" then
+        some .trailingScalable
+      else if code =
+          "!llvm::is_contained(::llvm::cast<::mlir::VectorType>(" ++
+            self ++ ").getScalableDims().drop_back(), true)" then
+        some .noNonTrailingScalable
+      else if code =
+          "::llvm::cast<::mlir::VectorType>(" ++ self ++
+            ").allDimsScalable()" then
+        some .allDimsScalable
+      else
+        match betweenText (self ++ ".isSignlessInteger(") ")" code with
+        | some width => (natText width).map
+            (fun w => .signlessInteger (some w))
+        | none =>
+        match betweenText (self ++ ".isSignedInteger(") ")" code with
+        | some width => (natText width).map
+            (fun w => .signedInteger (some w))
+        | none =>
+        match betweenText (self ++ ".isUnsignedInteger(") ")" code with
+        | some width => (natText width).map
+            (fun w => .unsignedInteger (some w))
+        | none =>
+        match betweenText (self ++ ".isInteger(") ")" code with
+        | some width => (natText width).map .integer
+        | none =>
+        -- Integer-attribute projections.
+        if code = "::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+            ").getValue().isStrictlyPositive()" then
+          some .intAttrPositive
+        else if code = "::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+            ").getValue().isPowerOf2()" then
+          some .intAttrPowerOfTwo
+        else if code = "::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+            ").getValue().isNegative()" then
+          some .intAttrNegative
+        else
+          match betweenText
+              ("::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+                ").getType().isSignlessInteger(") ")" code with
+          | some width => (natText width).map
+              (fun w => .intAttrType (.signlessInteger (some w)))
+          | none =>
+          match betweenText
+              ("::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+                ").getType().isUnsignedInteger(") ")" code with
+          | some width => (natText width).map
+              (fun w => .intAttrType (.unsignedInteger (some w)))
+          | none =>
+          -- Dense integer elements projections
+          -- (`RankedI64ElementsAttr<dims>` and its base classes).
+          match betweenText
+              ("::llvm::cast<::mlir::DenseIntElementsAttr>(" ++ self ++
+                ").getType().getElementType().isSignlessInteger(")
+              ")" code with
+          | some width => (natText width).map
+              (fun w => .denseElementsElement
+                (.signlessInteger (some w)))
+          | none =>
+          match betweenText
+              ("::llvm::cast<::mlir::DenseIntElementsAttr>(" ++ self ++
+                ").getType().getElementType().isInteger(")
+              ")" code with
+          | some width => (natText width).map
+              (fun w => .denseElementsElement (.integer w))
+          | none =>
+          match betweenText
+              ("::llvm::cast<::mlir::DenseIntElementsAttr>(" ++ self ++
+                ").getType().getShape() == "
+                ++ "::mlir::ArrayRef<int64_t>({")
+              "})" code with
+          | some dims => (parseDimsText dims).map .denseElementsShape
+          | none =>
+          match betweenText
+              ("::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+                ").getInt() >= ") "" code with
+          | some bound => (intLiteralText bound).map
+              .intAttrAtLeast
+          | none =>
+          match betweenText
+              ("::llvm::cast<::mlir::IntegerAttr>(" ++ self ++
+                ").getInt() <= ") "" code with
+          | some bound => (intLiteralText bound).map .intAttrAtMost
+          | none =>
+          -- Rank and shape queries.
+          if code = "::llvm::cast<::mlir::ShapedType>(" ++ self ++
+              ").hasRank()" then
+            some .hasRank
+          else if code = "::llvm::cast<::mlir::ShapedType>(" ++ self ++
+              ").hasStaticShape()" then
+            some .hasStaticShape
+          else
+            match parseArrayCmp self code with
+            | some pred => some pred
+            | none => parseRankCmp self code
+where
+  /-- `ArrayAttr` size and nth-integer-element comparisons
+  (`CommonAttrConstraints.td`): exact text reconstruction, so a
+  computed count or index stays opaque. -/
+  parseArrayCmp (self code : String) : Option TermPred :=
+    let size := "::llvm::cast<::mlir::ArrayAttr>(" ++ self ++
+      ").size()"
+    match betweenText (size ++ " == ") "" code with
+    | some count => (natText count).map .arraySizeEq
+    | none =>
+    match betweenText (size ++ " >= ") "" code with
+    | some count => (natText count).map .arraySizeAtLeast
+    | none =>
+    match betweenText (size ++ " <= ") "" code with
+    | some count => (natText count).map .arraySizeAtMost
+    | none =>
+    match betweenText (size ++ " > ") "" code with
+    | some count => (natText count).map .arraySizeAbove
+    | none =>
+    let nth := "::llvm::cast<::mlir::IntegerAttr>(" ++
+      "::llvm::cast<::mlir::ArrayAttr>(" ++ self ++ ")["
+    match parseNth nth " == " code with
+    | some (index, value) => some (.arrayNthIntEq index value)
+    | none =>
+    match parseNth nth " >= " code with
+    | some (index, value) => some (.arrayNthIntAtLeast index value)
+    | none =>
+    match parseNth nth " <= " code with
+    | some (index, value) => some (.arrayNthIntAtMost index value)
+    | none => none
+  parseNth (nth op code : String) : Option (Nat × Int) :=
+    match betweenText nth "" code with
+    | none => none
+    | some rest =>
+        match rest.splitOn ("]).getInt()" ++ op) with
+        | [index, value] =>
+            match natText index, intLiteralText value with
+            | some i, some v => some (i, v)
+            | _, _ => none
+        | _ => none
+  parseDimsText (text : String) : Option (List Int) :=
+    if text.isEmpty then some []
+    else (text.splitOn ", ").mapM intLiteralText
+  parseRankCmp (self code : String) : Option TermPred :=
+    let shaped := "::llvm::cast<::mlir::ShapedType>(" ++ self ++
+      ").getRank()"
+    let vector := "::llvm::cast<::mlir::VectorType>(" ++ self ++
+      ").getRank()"
+    match betweenText (shaped ++ " == ") "" code with
+    | some rank => (natText rank).map (.rankEq false)
+    | none =>
+    match betweenText (vector ++ " == ") "" code with
+    | some rank => (natText rank).map (.rankEq true)
+    | none =>
+    match betweenText (shaped ++ " >= ") "" code with
+    | some rank => (natText rank).map (.rankAtLeast false)
+    | none =>
+    match betweenText (vector ++ " >= ") "" code with
+    | some rank => (natText rank).map (.rankAtLeast true)
+    | none =>
+    match betweenText (shaped ++ " > ") "" code with
+    | some rank => (natText rank).map (.rankAbove false)
+    | none =>
+    match betweenText (vector ++ " > ") "" code with
+    | some rank => (natText rank).map (.rankAbove true)
+    | none => none
+
+/-- Recognize a compilable `CPred` leaf over `$_self`. -/
+def parseTermPred (code : String) : Option TermPred :=
+  parseTermPredFuel (code.length + 1) "$_self" code
+
+/-- A compilable leaf, possibly negated in the leaf text itself
+(`!$_self.isInteger(0)`): negation is formula structure, and
+unknown under negation stays unknown. -/
+def parseTermPredFormula (code : String) : Option Formula :=
+  match parseTermPred code with
+  | some pred => some (.check pred (.var 0))
+  | none =>
+      let stripped := stripOuterParens (stripOuterParens
+        (trimSpaces (collapseWs code)))
+      if "!".toList.isPrefixOf stripped.toList then
+        (parseTermPred (String.ofList (stripped.toList.drop 1))).map
+          (fun pred => .not (.check pred (.var 0)))
+      else none
+
+/-- A recognized leaf formula contains no opaque leaf: it is a
+structured check, possibly negated. -/
+theorem parseTermPredFormula_opaqueFree {code : String}
+    {formula : Formula}
+    (h : parseTermPredFormula code = some formula) :
+    formula.opaqueFree = true := by
+  unfold parseTermPredFormula at h
+  split at h
+  · simp at h; rw [← h]; rfl
+  · simp only [] at h
+    split at h
+    · cases h' : parseTermPred
+          (String.ofList
+            ((stripOuterParens (stripOuterParens
+              (trimSpaces (collapseWs code)))).toList.tail)) with
+      | some pred =>
+          simp [h'] at h
+          obtain ⟨_, _, rfl⟩ := h
+          rfl
+      | none => simp [h'] at h
+    · simp at h
+
+/-- Compile a predicate tree under accumulated `SubstLeaves`
+rewrites (`Constraints.td`): each rewrite is plain substitution on
+leaf text, captured as declaration structure; the rewritten leaf
+then compiles or downgrades on its own body. An empty pattern
+records no rewrite and stays opaque by name. -/
+def compilePredWith (subs : List LeafRewrite)
+    (owner : String) (dep : DepScope) :
     RawPred → Formula × List String
-  | .cPred "true" => (.top, [])
-  | .cPred "(true)" => (.top, [])
-  | .cPred "false" => (.bot, [])
-  | .cPred "(false)" => (.bot, [])
   | .cPred code =>
-      (.opaque ⟨s!"{owner}:cpred", opaqueDeps dep, code⟩,
-       [s!"cpred-leaf:{owner}"])
+      -- Rewrites apply innermost first: a `SubstLeaves` inside a
+      -- `Concat` rewrites the leaf, then the concat wraps it, so
+      -- the concat's own text is not substituted (`Constraints.td`;
+      -- the `ShapedContainerType` lambda suffix keeps `$_self`).
+      let code := subs.reverse.foldl (fun c r => r.apply c) code
+      if code = "true" ∨ code = "(true)" then (.top, [])
+      else if code = "false" ∨ code = "(false)" then (.bot, [])
+      -- `IsTokenTypePred` (`CommonTypeConstraints.td`) is exact
+      -- structure: the slot term is the builtin token type.
+      -- Variable `0` is the satisfaction judgment's `selfVar`, the
+      -- ODS `$_self` binding. `AnyType` is its negation, so token
+      -- exclusion compiles through the `Neg` combinator rather
+      -- than staying an opaque leaf.
+      else if code = "::llvm::isa<::mlir::TokenType>($_self)" ∨
+          code = "(::llvm::isa<::mlir::TokenType>($_self))" then
+        (.eq (.var 0) tokenType, [])
+      else
+        match parseTermPredFormula code with
+        | some formula => (formula, [])
+        | none =>
+            (.opaque ⟨s!"{owner}:cpred", opaqueDeps dep, code⟩,
+             [s!"cpred-leaf:{owner}"])
   | .and lhs rhs =>
-      let (f, r₁) := compilePred owner dep lhs
-      let (g, r₂) := compilePred owner dep rhs
+      let (f, r₁) := compilePredWith subs owner dep lhs
+      let (g, r₂) := compilePredWith subs owner dep rhs
       (.and f g, r₁ ++ r₂)
   | .or lhs rhs =>
-      let (f, r₁) := compilePred owner dep lhs
-      let (g, r₂) := compilePred owner dep rhs
+      let (f, r₁) := compilePredWith subs owner dep lhs
+      let (g, r₂) := compilePredWith subs owner dep rhs
       (.or f g, r₁ ++ r₂)
   | .neg child =>
-      let (f, rs) := compilePred owner dep child
+      let (f, rs) := compilePredWith subs owner dep child
       (.not f, rs)
-  | .substLeaves _ _ child =>
-      let (_, rs) := compilePred owner dep child
-      (.opaque ⟨s!"{owner}:subst-leaves", opaqueDeps dep, owner⟩,
-       s!"subst-leaves:{owner}" :: rs)
+  | .substLeaves pattern replacement child =>
+      if pattern.isEmpty then
+        let (_, rs) := compilePredWith subs owner dep child
+        (.opaque ⟨s!"{owner}:subst-leaves", opaqueDeps dep, owner⟩,
+         s!"subst-leaves:{owner}" :: rs)
+      else compilePredWith (subs ++ [.subst pattern replacement])
+        owner dep child
+  | .concat pre suf child =>
+      compilePredWith (subs ++ [.concat pre suf]) owner dep child
 
-/-- Compile one named constraint. Anonymous constraints downgrade even
-when their predicate compiles, because identity is part of exactness.
-Every slot kind compiles through here, so no declared constraint is
-dropped for want of a compilation path. -/
-def compileConstraint (dep : DepScope) (slotName : String)
+def compilePred (owner : String) (dep : DepScope) :
+    RawPred → Formula × List String :=
+  compilePredWith [] owner dep
+
+/-- Compile one named constraint. An anonymous constraint name is a
+TableGen-generated instantiation name, not declaration identity: the
+slot name and predicate structure identify the constraint, as with a
+sized region's bound. Every slot kind compiles through here, so no
+declared constraint is dropped for want of a compilation path. -/
+def compileConstraint (dep : DepScope) (_slotName : String)
     (constraint : RawConstraint) : Formula × List String :=
-  let (f, rs) := compilePred constraint.name dep constraint.pred
-  let rs := if constraint.name.startsWith "anonymous_" then
-      s!"anonymous-constraint:{slotName}" :: rs else rs
-  (f, rs)
+  compilePred constraint.name dep constraint.pred
 
 def compileSlot (dep : DepScope) (slot : RawSlot) :
     PortSlot × List String :=
@@ -354,6 +787,7 @@ inductive AllMatchKind where
   | elementType
   | shape
   | type
+  | tensorDims
 deriving DecidableEq, Repr
 
 namespace AllMatchKind
@@ -364,6 +798,7 @@ def traitName : AllMatchKind → String
   | .elementType => "AllElementTypesMatch"
   | .shape => "AllShapesMatch"
   | .type => "AllTypesMatch"
+  | .tensorDims => "SameInputOutputTensorDims"
 
 /-- ODS class name of the variadic form over one named slot. -/
 def variadicTraitName : AllMatchKind → String
@@ -371,6 +806,7 @@ def variadicTraitName : AllMatchKind → String
   | .elementType => "VariadicAllElementTypesMatch"
   | .shape => "VariadicAllShapesMatch"
   | .type => "VariadicAllTypesMatch"
+  | .tensorDims => "VariadicSameInputOutputTensorDims"
 
 /-- Claim identity for a recognized obligation over named slots. -/
 def claimId (kind : AllMatchKind) (names : List String) : CtorId :=
@@ -396,6 +832,10 @@ def allMatchOperator (kind : AllMatchKind) (name : String) : String :=
       "::llvm::cast<::mlir::ShapedType>($" ++ name ++
         ".getType()).getShape()"
   | .type => "$" ++ name ++ ".getType()"
+  | .tensorDims =>
+      "(::llvm::isa<::mlir::TensorType>($" ++ name ++
+        ".getType()) ? ::llvm::cast<::mlir::TensorType>($" ++ name ++
+        ".getType()).getShape() : ::llvm::ArrayRef<int64_t>{})"
 
 /-- The exact `CPred` text ODS emits for an `AllMatchPred` over the
 given operator values: a chain of equalities closing back to the
@@ -419,6 +859,7 @@ def allMatchMarker : AllMatchKind → String
   | .elementType => "getElementTypeOrSelf($"
   | .shape => "::llvm::cast<::mlir::ShapedType>($"
   | .type => "$"
+  | .tensorDims => "(::llvm::isa<::mlir::TensorType>($"
 
 /-- Scan for operator marker occurrences, reading the slot name
 after each. Character-list scanning keeps recognition
@@ -469,6 +910,7 @@ def parseAllMatch (code : String) :
   parseAllMatchKind .rank code <|>
     parseAllMatchKind .elementType code <|>
     parseAllMatchKind .shape code <|>
+    parseAllMatchKind .tensorDims code <|>
     parseAllMatchKind .type code
 
 theorem parseAllMatchKind_sound {kind : AllMatchKind} {code : String}
@@ -525,10 +967,20 @@ theorem parseAllMatch_sound {code : String}
                 (parseAllMatchKind_sound hs).2.2⟩
           | none =>
               rw [hs] at h
-              have hk := (parseAllMatchKind_sound h).1
-              subst hk
-              exact ⟨(parseAllMatchKind_sound h).2.1,
-                (parseAllMatchKind_sound h).2.2⟩
+              cases ht : parseAllMatchKind .tensorDims code with
+              | some p =>
+                  rw [ht] at h
+                  obtain rfl : p = (kind, names) := Option.some.inj h
+                  have hk := (parseAllMatchKind_sound ht).1
+                  subst hk
+                  exact ⟨(parseAllMatchKind_sound ht).2.1,
+                    (parseAllMatchKind_sound ht).2.2⟩
+              | none =>
+                  rw [ht] at h
+                  have hk := (parseAllMatchKind_sound h).1
+                  subst hk
+                  exact ⟨(parseAllMatchKind_sound h).2.1,
+                    (parseAllMatchKind_sound h).2.2⟩
 
 /-- Operator text the variadic form substitutes for each element:
 `VariadicAllMatchSameOperatorPred` replaces `$_self` with the
@@ -540,6 +992,10 @@ def variadicAllMatchOperator : AllMatchKind → String
   | .shape =>
       "::llvm::cast<::mlir::ShapedType>(v.getType()).getShape()"
   | .type => "v.getType()"
+  | .tensorDims =>
+      "(::llvm::isa<::mlir::TensorType>(v.getType()) ? " ++
+        "::llvm::cast<::mlir::TensorType>(v.getType()).getShape() " ++
+        ": ::llvm::ArrayRef<int64_t>{})"
 
 /-- The exact `CPred` text ODS emits for a variadic all-match
 predicate over the named slot, parenthesized as `CPred` leaves
@@ -623,6 +1079,124 @@ theorem parseVariadicAllMatch_sound {code : String}
               subst hk
               exact (parseVariadicAllMatchKind_sound h).2
 
+/-- `TypesMatchWith` obligations (`OpBase.td`, pinned snapshot)
+recognized in predicate-trait position: the identity transform
+(carried types equal) and the element transform over a shaped or
+complex container class (element type of the left slot equals the
+right slot's carried type). Other transforms and comparators —
+`getI1SameShape`, range/domain projections, optional forms — stay
+opaque leaves. -/
+inductive TypesMatchKind where
+  | element
+  | type
+  | bufferization
+deriving DecidableEq, Repr
+
+namespace TypesMatchKind
+
+def claimId (kind : TypesMatchKind) (lhs rhs : String) : CtorId :=
+  ⟨"ods", "TypesMatchWith:" ++
+    (match kind with
+     | .element => "element" | .type => "type"
+     | .bufferization => "bufferization") ++
+    ":" ++ lhs ++ "," ++ rhs⟩
+
+end TypesMatchKind
+
+/-- Container classes whose `getElementType()` projection the
+kernel decides over carried type terms. -/
+def typesMatchElementClasses : List String :=
+  ["MemRefType", "TensorType", "ComplexType", "ShapedType",
+   "VectorType", "RankedTensorType", "BaseMemRefType"]
+
+/-- Exact `CPred` texts ODS emits for a recognized `TypesMatchWith`
+over the given slot names. -/
+def typesMatchPredTexts (kind : TypesMatchKind)
+    (lhs rhs : String) : List String :=
+  match kind with
+  | .type =>
+      ["(std::equal_to<>()($" ++ lhs ++ ".getType(), $" ++ rhs ++
+        ".getType()))"]
+  | .bufferization =>
+      ["(::mlir::bufferization::detail::typesMatchAfterBufferization($_op, $" ++
+        lhs ++ ", $" ++ rhs ++ "))"]
+  | .element =>
+      typesMatchElementClasses.flatMap (fun cls =>
+        ["(std::equal_to<>()(::llvm::cast<" ++ cls ++ ">($" ++ lhs ++
+           ".getType()).getElementType(), $" ++ rhs ++
+           ".getType()))",
+         "(std::equal_to<>()(cast<" ++ cls ++ ">($" ++ lhs ++
+           ".getType()).getElementType(), $" ++ rhs ++
+           ".getType()))",
+         "(std::equal_to<>()(::llvm::cast<::mlir::" ++ cls ++ ">($" ++
+           lhs ++ ".getType()).getElementType(), $" ++ rhs ++
+           ".getType()))"])
+
+/-- Recognize a `TypesMatchWith` leaf by reconstruction: slot names
+are read at `$` occurrences, then the whole leaf must equal an
+exact emitted text for those names. -/
+def parseTypesMatchWith (code : String) :
+    Option (TypesMatchKind × String × String) :=
+  match scanAllMatchOccurrences "$".toList (code.toList.length + 1)
+      code.toList with
+  | ["_op", lhs, rhs] =>
+      if lhs.isEmpty || rhs.isEmpty then none
+      else if code ∈ typesMatchPredTexts .bufferization lhs rhs then
+        some (.bufferization, lhs, rhs)
+      else none
+  | [lhs, rhs] =>
+      if lhs.isEmpty || rhs.isEmpty then none
+      else if code ∈ typesMatchPredTexts .element lhs rhs then
+        some (.element, lhs, rhs)
+      else if code ∈ typesMatchPredTexts .type lhs rhs then
+        some (.type, lhs, rhs)
+      else if code ∈ typesMatchPredTexts .bufferization lhs rhs then
+        some (.bufferization, lhs, rhs)
+      else none
+  | _ => none
+
+theorem parseTypesMatchWith_sound {code : String}
+    {kind : TypesMatchKind} {lhs rhs : String}
+    (h : parseTypesMatchWith code = some (kind, lhs, rhs)) :
+    code ∈ typesMatchPredTexts kind lhs rhs := by
+  unfold parseTypesMatchWith at h
+  split at h
+  · split at h
+    · simp at h
+    · split at h
+      · obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h
+        rename_i hmem
+        exact hmem
+      · simp at h
+  · split at h
+    · simp at h
+    · split at h
+      · obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h
+        rename_i hmem
+        exact hmem
+      · split at h
+        · obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h
+          rename_i hmem
+          exact hmem
+        · split at h
+          · obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h
+            rename_i hmem
+            exact hmem
+          · simp at h
+  · simp at h
+
+#guard parseTypesMatchWith
+    "(std::equal_to<>()(::llvm::cast<MemRefType>($memref.getType()).getElementType(), $result.getType()))" ==
+  some (.element, "memref", "result")
+
+#guard parseTypesMatchWith
+    "(std::equal_to<>()($lhs.getType(), $rhs.getType()))" ==
+  some (.type, "lhs", "rhs")
+
+#guard parseTypesMatchWith
+    "(std::equal_to<>()(::getI1SameShape($input.getType()), $result.getType()))" ==
+  none
+
 #guard parseAllMatch (allMatchPredText .rank ["source", "result"]) ==
   some (.rank, ["source", "result"])
 
@@ -638,6 +1212,9 @@ theorem parseVariadicAllMatch_sound {code : String}
 #guard parseAllMatch (allMatchPredText .type ["lhs", "rhs"]) ==
   some (.type, ["lhs", "rhs"])
 
+#guard parseAllMatch (allMatchPredText .tensorDims ["in", "out"]) ==
+  some (.tensorDims, ["in", "out"])
+
 #guard parseVariadicAllMatch
     (variadicAllMatchPredText .type "args") == some (.type, "args")
 
@@ -648,6 +1225,293 @@ theorem parseVariadicAllMatch_sound {code : String}
 #guard parseVariadicAllMatch
     "(::llvm::all_equal(::llvm::map_range($args, [](::mlir::Value v) { return v.getType().getTypeID(); })))" ==
   none
+
+#guard parseTermPred "(::llvm::isa<::mlir::FloatType>($_self))" ==
+  some (.isaClass "::mlir::FloatType")
+
+/- Interface membership is registration, not identity: the leaf
+stays opaque. -/
+#guard parseTermPred
+    "(::llvm::isa<::mlir::transform::TransformHandleTypeInterface>($_self))" ==
+  none
+
+/- `DLTIQueryAttr`'s predicate leaf compiles as a definite-instance
+interface fragment: declared DLTI spec/map attributes accept, every
+other term is unknown because registration may supply further
+implementers. -/
+#guard parseTermPred
+    "(::llvm::isa<::mlir::DLTIQueryInterface>($_self))" ==
+  some (.isaClass "::mlir::DLTIQueryInterface")
+
+#guard (TermPred.isaClass "::mlir::DLTIQueryInterface").verdict
+    (.ctor .attr ⟨"dlti", "map"⟩ []) == .accept
+
+#guard (TermPred.isaClass "::mlir::DLTIQueryInterface").verdict
+    (.ctor .attr ⟨"dlti", "dl_entry"⟩ []) == .unknown
+
+#guard (TermPred.isaClass "::mlir::DLTIQueryInterface").verdict
+    (.str "little") == .unknown
+
+#guard parseTermPred
+    "[](::mlir::Type elementType) { return (::llvm::isa<::mlir::FloatType>(elementType)); }(::llvm::cast<::mlir::ShapedType>($_self).getElementType())" ==
+  some (.shapedElement (.isaClass "::mlir::FloatType"))
+
+#guard parseTermPred "($_self.isSignlessInteger(32))" ==
+  some (.signlessInteger (some 32))
+
+/- The `RankedI64ElementsAttr<[2]>` predicate leaves compile to
+structured checks; a computed dimension stays opaque. -/
+#guard parseTermPred
+    "(::llvm::cast<::mlir::DenseIntElementsAttr>($_self).getType().getElementType().isSignlessInteger(64))" ==
+  some (.denseElementsElement (.signlessInteger (some 64)))
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::DenseIntElementsAttr>($_self).getType().getShape() == ::mlir::ArrayRef<int64_t>({2}))" ==
+  some (.denseElementsShape [2])
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::DenseIntElementsAttr>($_self).getType().getShape() == ::mlir::ArrayRef<int64_t>({$_op}))" ==
+  none
+
+#guard (TermPred.denseElementsShape [2]).verdict
+    (.ctor .attr ⟨"builtin", "dense"⟩
+      [.ctor .attr ⟨"builtin", "denseArray"⟩ [.int 1, .int 1],
+       .ctor .type ⟨"builtin", "tensor"⟩
+         [.ctor .type ⟨"builtin", "shape"⟩ [.int 2],
+          .ctor .type ⟨"builtin", "i64"⟩ []]]) == .accept
+
+#guard (TermPred.denseElementsShape [2]).verdict
+    (.ctor .attr ⟨"builtin", "dense"⟩
+      [.int 1,
+       .ctor .type ⟨"builtin", "tensor"⟩
+         [.ctor .type ⟨"builtin", "shape"⟩ [.int 1],
+          .ctor .type ⟨"builtin", "i64"⟩ []]]) == .reject
+
+/- No carried type: the projection is undecided, not rejected. -/
+#guard (TermPred.denseElementsShape [2]).verdict
+    (.ctor .attr ⟨"builtin", "dense"⟩ [.int 1]) == .unknown
+
+#guard match parseTermPredFormula "(!$_self.isInteger(0))" with
+  | some (.check (.not (.integer 0)) (.var 0)) => true
+  | _ => false
+
+#guard parseTermPred
+    "::llvm::all_of(::llvm::cast<::mlir::ArrayAttr>(attr), [&](::mlir::Attribute attr) { return attr && ((::llvm::isa<::mlir::DictionaryAttr>(attr))); })" ==
+  some (.arrayAll (.isaClass "::mlir::DictionaryAttr"))
+
+/- `ArrayCount`/`ArrayMinCount`/`ArrayMaxCount` and the
+`IntArrayNthElem*` leaves compile; a computed count stays opaque. -/
+#guard parseTermPred
+    "(::llvm::cast<::mlir::ArrayAttr>($_self).size() == 2)" ==
+  some (.arraySizeEq 2)
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::ArrayAttr>($_self).size() >= 1)" ==
+  some (.arraySizeAtLeast 1)
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::ArrayAttr>($_self).size() <= 3)" ==
+  some (.arraySizeAtMost 3)
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::ArrayAttr>($_self).size() > 0)" ==
+  some (.arraySizeAbove 0)
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::ArrayAttr>($_self).size() == $_op)" ==
+  none
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::IntegerAttr>(::llvm::cast<::mlir::ArrayAttr>($_self)[1]).getInt() == -4)" ==
+  some (.arrayNthIntEq 1 (-4))
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::IntegerAttr>(::llvm::cast<::mlir::ArrayAttr>($_self)[0]).getInt() >= 2)" ==
+  some (.arrayNthIntAtLeast 0 2)
+
+#guard parseTermPred
+    "(::llvm::cast<::mlir::IntegerAttr>(::llvm::cast<::mlir::ArrayAttr>($_self)[0]).getInt() <= 2)" ==
+  some (.arrayNthIntAtMost 0 2)
+
+#guard (TermPred.arraySizeEq 2).verdict
+    (.ctor .attr ⟨"builtin", "array"⟩ [.int 1, .int 2]) == .accept
+
+#guard (TermPred.arraySizeAtLeast 3).verdict
+    (.ctor .attr ⟨"builtin", "array"⟩ [.int 1, .int 2]) == .reject
+
+/- Off an array term the cast projection is undecided; the
+`isa<ArrayAttr>` guard decides the composite. -/
+#guard (TermPred.arraySizeEq 2).verdict (.int 2) == .unknown
+
+#guard (TermPred.arrayNthIntEq 1 (-4)).verdict
+    (.ctor .attr ⟨"builtin", "array"⟩ [.int 1, .int (-4)]) ==
+  .accept
+
+/- Out-of-range index and non-integer element are undecided, not
+rejected: the size guard conjunct decides upstream. -/
+#guard (TermPred.arrayNthIntEq 5 0).verdict
+    (.ctor .attr ⟨"builtin", "array"⟩ [.int 1]) == .unknown
+
+#guard (TermPred.arrayNthIntAtLeast 0 2).verdict
+    (.ctor .attr ⟨"builtin", "array"⟩ [.str "x"]) == .unknown
+
+#guard (TermPred.isaClass "::mlir::FloatType").verdict
+    (.ctor .type ⟨"builtin", "f32"⟩ []) == .accept
+
+#guard (TermPred.isaClass "::mlir::FloatType").verdict
+    (.ctor .type ⟨"builtin", "i32"⟩ []) == .reject
+
+#guard (TermPred.shapedElement
+    (.isaClass "::mlir::FloatType")).verdict
+    (.ctor .type ⟨"builtin", "tensor"⟩
+      [.ctor .type ⟨"builtin", "shape"⟩ [.int 4],
+       .ctor .type ⟨"builtin", "f32"⟩ []]) == .accept
+
+/- Element projection of a scalar is undecided, not rejected: the
+container guard decides the composite upstream. -/
+#guard (TermPred.shapedElement
+    (.isaClass "::mlir::FloatType")).verdict
+    (.ctor .type ⟨"builtin", "i32"⟩ []) == .unknown
+
+#guard TermPred.hasValueSemantics.verdict
+    (.ctor .type ⟨"builtin", "i32"⟩ []) == .reject
+
+/-- Operand index carried by a `SubstLeaves` shaped-type conjunct of
+`TCopVTEtIsSameAs` (`OpBase.td`, pinned snapshot): the rewrite binds
+`$_self` to that operand's type and the leaf is exactly
+`IsShapedTypePred`. Anything else resolves nothing. -/
+def operandShapedIndex : RawPred → Option Nat
+  | .substLeaves "$_self" replacement
+      (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))") =>
+      (betweenText "$_op.getOperand(" ").getType()" replacement).bind
+        natText
+  | _ => none
+
+/-- Recognize the `TCopVTEtIsSameAs<i, j>` predicate trait
+(`OpBase.td`, pinned snapshot) by exact reconstruction of its
+`And` tree: the operand-count guard, the two shaped-type conjuncts,
+and the element-type equality leaf must all be the emitted forms
+for the same indices. A look-alike tree — a different guard, a
+missing shaped conjunct, a computed index — does not match and
+stays opaque. The obligation is over operand positions, so the
+claim identity carries the indices. -/
+def parseOperandElementSameAs : RawPred → Option (Nat × Nat)
+  | .and (.and (.and (.cPred guard) lhs) rhs) (.cPred equality) =>
+      match operandShapedIndex lhs, operandShapedIndex rhs with
+      | some i, some j =>
+          if guard = s!"($_op.getNumOperands() > {max i j})" &&
+              equality =
+                s!"(::mlir::getElementTypeOrSelf($_op.getOperand({i})) == ::mlir::getElementTypeOrSelf($_op.getOperand({j})))" then
+            some (i, j)
+          else none
+      | _, _ => none
+  | _ => none
+
+/-- Claim identity for a recognized operand element-type obligation. -/
+def operandElementSameClaimId (i j : Nat) : CtorId :=
+  ⟨"ods", s!"TCopVTEtIsSameAs:{i},{j}"⟩
+
+#guard parseOperandElementSameAs
+    (.and (.and (.and
+      (.cPred "($_op.getNumOperands() > 1)")
+      (.substLeaves "$_self" "$_op.getOperand(0).getType()"
+        (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))")))
+      (.substLeaves "$_self" "$_op.getOperand(1).getType()"
+        (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))")))
+      (.cPred "(::mlir::getElementTypeOrSelf($_op.getOperand(0)) == ::mlir::getElementTypeOrSelf($_op.getOperand(1)))"))
+    == some (0, 1)
+
+/- A guard naming the wrong bound is a different predicate. -/
+#guard parseOperandElementSameAs
+    (.and (.and (.and
+      (.cPred "($_op.getNumOperands() > 0)")
+      (.substLeaves "$_self" "$_op.getOperand(0).getType()"
+        (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))")))
+      (.substLeaves "$_self" "$_op.getOperand(1).getType()"
+        (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))")))
+      (.cPred "(::mlir::getElementTypeOrSelf($_op.getOperand(0)) == ::mlir::getElementTypeOrSelf($_op.getOperand(1)))"))
+    == none
+
+/-- Placement obligation recognized in parameterized-native trait
+position: `HasParent` / `HasAncestor` (`OpBase.td`, pinned snapshot)
+name parent or ancestor operations by C++ class name. Ingestion
+captures the instantiated trait text (`HasParent<FuncOp>::Impl`, or a
+comma-separated class list for the one-of forms) and qualifies the
+class names against the owning operation's C++ namespace, where the
+generated trait text resolves them; the claim identity carries the
+qualified class names, since the obligation is over those classes
+and no others. Well-formedness resolves class names against captured
+qualified declaration class names; an unresolved class is unknown,
+never a guessed operation identity. The TableGen def name is not
+the generated class name (`Async_ExecuteOp` generates
+`::mlir::async::ExecuteOp`), and capturing it rejects correctly
+placed instances. -/
+inductive PlacementKind where
+  | parent
+  | ancestor
+deriving DecidableEq, Repr
+
+namespace PlacementKind
+
+def traitName : PlacementKind → String
+  | .parent => "HasParent"
+  | .ancestor => "HasAncestor"
+
+def claimId (kind : PlacementKind) (classes : List String) : CtorId :=
+  ⟨"ods", kind.traitName ++ ":" ++ ",".intercalate classes⟩
+
+end PlacementKind
+
+/-- Parse instantiated placement trait text. The class list is a
+comma-separated list of (possibly namespace-qualified) C++ class
+names; anything else — empty, containing template or call syntax —
+resolves nothing and stays a named downgrade. -/
+def parsePlacement (params : String) :
+    Option (PlacementKind × List String) :=
+  let parseClasses (text : String) : Option (List String) :=
+    let classes := (text.splitOn ",").map trimSpaces
+    if classes.isEmpty || classes.any (fun c =>
+        c.isEmpty || c.toList.any (fun ch =>
+          !(ch.isAlphanum || ch == '_' || ch == ':'))) then
+      none
+    else some classes
+  match betweenText "HasParent<" ">::Impl" params with
+  | some inner => (parseClasses inner).map (.parent, ·)
+  | none =>
+      match betweenText "HasAncestor<" ">::Impl" params with
+      | some inner => (parseClasses inner).map (.ancestor, ·)
+      | none => none
+
+#guard parsePlacement "HasParent<FuncOp>::Impl" ==
+  some (.parent, ["FuncOp"])
+#guard parsePlacement "HasParent<ReduceOp, FunctionLibraryOp>::Impl" ==
+  some (.parent, ["ReduceOp", "FunctionLibraryOp"])
+#guard parsePlacement "HasAncestor<pdl::RewriteOp>::Impl" ==
+  some (.ancestor, ["pdl::RewriteOp"])
+#guard parsePlacement "HasParent<>::Impl" == none
+#guard parsePlacement "HasParent<FuncOp>" == none
+
+/-- Parse a placement claim identity back to its kind and classes. -/
+def parsePlacementClaimId (id : CtorId) :
+    Option (PlacementKind × List String) :=
+  if id.dialect != "ods" then none
+  else
+    match betweenText "HasParent:" "" id.name with
+    | some rest =>
+        if rest.isEmpty then none
+        else some (.parent, rest.splitOn ",")
+    | none =>
+        match betweenText "HasAncestor:" "" id.name with
+        | some rest =>
+            if rest.isEmpty then none
+            else some (.ancestor, rest.splitOn ",")
+        | none => none
+
+#guard parsePlacementClaimId ⟨"ods", "HasParent:FuncOp"⟩ ==
+  some (.parent, ["FuncOp"])
+#guard parsePlacementClaimId ⟨"ods", "HasAncestor:A,B"⟩ ==
+  some (.ancestor, ["A", "B"])
+#guard parsePlacementClaimId ⟨"ods", "Terminator"⟩ == none
 
 /-- Compile one trait against the contract registries. A trait with no
 registered contract, or a contract registered as opaque, downgrades by
@@ -666,11 +1530,29 @@ def compileTrait (reg : TraitRegistry) (ireg : InterfaceRegistry) :
     RawTrait → TraitCompilation
   | .native name => compileContract reg name s!"native-trait-contract:{name}"
   | .paramNative name params =>
-      compileContract reg name
-        s!"param-native-trait-contract:{name}<{params}>"
+      match parsePlacement params with
+      | some (kind, classes) =>
+          -- The obligation is enforced by well-formedness over the
+          -- ancestor chain; registration without that enforcement
+          -- would let a misplaced instance accept.
+          { TraitCompilation.empty with
+            claims := [⟨kind.claimId classes, .accept, "OpBase.td"⟩] }
+      | none =>
+          compileContract reg name
+            s!"param-native-trait-contract:{name}<{params}>"
   | .genInternal name =>
       compileContract reg name s!"gen-internal-trait-contract:{name}"
   | .pred name pred =>
+      match parseOperandElementSameAs pred with
+      | some (i, j) =>
+          -- The obligation is enforced by well-formedness over the
+          -- two operand positions' carried types; the principal
+          -- formula stays constant-true, as with the all-match
+          -- obligations.
+          { TraitCompilation.empty with
+            claims := [⟨operandElementSameClaimId i j, .accept,
+              "OpBase.td"⟩] }
+      | none =>
       match pred with
       | .cPred code =>
           match parseAllMatch code with
@@ -689,6 +1571,12 @@ def compileTrait (reg : TraitRegistry) (ireg : InterfaceRegistry) :
                 claims := [⟨kind.variadicClaimId slotName, .accept,
                   "OpBase.td"⟩] }
           | none =>
+          match parseTypesMatchWith code with
+          | some (kind, lhs, rhs) =>
+              { TraitCompilation.empty with
+                claims := [⟨kind.claimId lhs rhs, .accept,
+                  "OpBase.td"⟩] }
+          | none =>
               let (f, rs) := compilePred name .wholeOp pred
               { TraitCompilation.empty with
                 formula := f
@@ -704,9 +1592,19 @@ def compileTrait (reg : TraitRegistry) (ireg : InterfaceRegistry) :
             claims := [⟨⟨"ods", name⟩,
               if rs.isEmpty then .accept else .unknown,
               "PredOpTrait"⟩] }
-  | .traitList _ members =>
-      members.foldl (fun acc t => acc.append (compileTrait reg ireg t))
-        .empty
+  | .traitList name members =>
+      -- `ReturnLike` (`ControlFlowInterfaces.td`, pinned snapshot)
+      -- is a trait list over `RegionBranchTerminatorOpInterface` and
+      -- an anonymous native trait whose verifier static-asserts
+      -- terminator, zero results, and zero successors. The list name
+      -- is the identity of that native member; compiling it under
+      -- its anonymous instantiation name would downgrade a modeled
+      -- obligation.
+      members.foldl (fun acc t => acc.append
+        (if name == "ReturnLike" && t.isNative then
+           compileContract reg "ReturnLike"
+             "native-trait-contract:ReturnLike"
+         else compileTrait reg ireg t)) .empty
   | .staticEffects _ effects =>
       { TraitCompilation.empty with
         interfaces :=
@@ -719,7 +1617,9 @@ def compileTrait (reg : TraitRegistry) (ireg : InterfaceRegistry) :
         reasons :=
           (if contract.isNone then
              [s!"interface-contract-unregistered:{id.id.name}"] else []) ++
-          (if hasVerify then
+          (if hasVerify &&
+              !(contract.map InterfaceContract.verifyModeled
+                |>.getD false) then
              [s!"interface-verify-opaque:{id.id.name}"] else []) ++
           (if extraClassOf then
              [s!"interface-membership-conditional:{id.id.name}"]
@@ -736,6 +1636,10 @@ def compileTrait (reg : TraitRegistry) (ireg : InterfaceRegistry) :
   | .other name =>
       { TraitCompilation.empty with
         reasons := [s!"unclassified-trait:{name}"] }
+  | .withDependents trait dependents =>
+      (compileTrait reg ireg trait).append
+        (dependents.foldl
+          (fun acc t => acc.append (compileTrait reg ireg t)) .empty)
 where
   compileContract (reg : TraitRegistry) (name missingReason : String) :
       TraitCompilation :=
@@ -771,14 +1675,17 @@ theorem compileTrait_native_no_reasons {reg : TraitRegistry}
       · exact ⟨c, rfl, hop⟩
 
 /-- An interface trait compiled with no downgrade reason has a
-registered contract, no opaque verifier body, and unconditional
-membership. -/
+registered contract, no opaque verifier body (absent or modeled),
+and unconditional membership. -/
 theorem compileTrait_interface_no_reasons {reg : TraitRegistry}
     {ireg : InterfaceRegistry} {id : InterfaceId}
     {hasVerify extraClassOf : Bool}
     (h : (compileTrait reg ireg
       (.interfaceTrait id hasVerify extraClassOf)).reasons = []) :
-    (ireg.lookup id).isSome ∧ hasVerify = false ∧
+    (ireg.lookup id).isSome ∧
+      (hasVerify = false ∨
+        (ireg.lookup id).map InterfaceContract.verifyModeled
+          = some true) ∧
       extraClassOf = false := by
   unfold compileTrait at h
   simp only [List.append_eq_nil_iff] at h
@@ -787,9 +1694,21 @@ theorem compileTrait_interface_no_reasons {reg : TraitRegistry}
   · by_contra hnone
     rw [Option.not_isSome_iff_eq_none] at hnone
     simp [hnone] at h1
-  · by_contra hv
-    simp [Bool.not_eq_false] at hv
-    simp [hv] at h2
+  · by_cases hv : hasVerify = false
+    · exact Or.inl hv
+    · right
+      by_contra hm
+      simp only [Bool.not_eq_false] at hv
+      have : ((ireg.lookup id).map
+          InterfaceContract.verifyModeled |>.getD false) = false := by
+        cases hc : ireg.lookup id with
+        | none => simp
+        | some c =>
+            simp only [Option.map_some, Option.getD_some]
+            cases hvm : c.verifyModeled with
+            | false => rfl
+            | true => exact absurd (by simp [hc, hvm]) hm
+      simp [hv, this] at h2
   · by_contra he
     simp [Bool.not_eq_false] at he
     simp [he] at h3
@@ -863,6 +1782,24 @@ def compileTraits (reg : TraitRegistry) (ireg : InterfaceRegistry)
     (traits : List RawTrait) : TraitCompilation :=
   traits.foldl (fun acc t => acc.append (compileTrait reg ireg t)) .empty
 
+/- Whether every declared trait channel is closed: every trait is
+classified and its dependent traits are captured recursively, so no
+trait can enter the operation definition unrecorded. An unclassified
+trait leaves absence undetermined, since its class — and therefore
+its dependent traits — was not determined. -/
+mutual
+def traitClosed : RawTrait → Bool
+  | .other _ => false
+  | .traitList _ members => traitChannelsClosed members
+  | .withDependents trait dependents =>
+      traitClosed trait && traitChannelsClosed dependents
+  | _ => true
+
+def traitChannelsClosed : List RawTrait → Bool
+  | [] => true
+  | t :: rest => traitClosed t && traitChannelsClosed rest
+end
+
 /-- Region kind supplied by trait contracts, when every supplied kind
 agrees; otherwise unknown. -/
 def suppliedRegionKind (c : TraitCompilation) : RegionKind :=
@@ -870,27 +1807,382 @@ def suppliedRegionKind (c : TraitCompilation) : RegionKind :=
   | [k] => k
   | _ => .unknown
 
+/-- Whether the compiled traits claim `RegionKindInterface`
+membership other than by recorded absence. -/
+def claimsRegionKindInterface (c : TraitCompilation) : Bool :=
+  c.interfaces.any (fun claim =>
+    decide (claim.interface =
+      ⟨.op, ⟨"mlir", "RegionKindInterface"⟩⟩) &&
+    claim.membership ≠ .reject)
+
+/-- Region kind from declaration evidence. A graph trait determines
+graph. Otherwise, when ingestion captured the complete trait list
+over closed channels and no `RegionKindInterface` membership is
+claimed, the registered operation definition carries no such
+interface, and upstream assumes its regions are SSACFG
+(`RegionKindInterface.h`). That is evidence, not a default: an
+incomplete or unclassified trait list, or a claimed interface whose
+`getRegionKind` body is unmodeled, leaves the kind unknown. External
+attachment is an environment fact recorded at the registration
+layer, not declaration data. -/
+def regionKindEvidence (raw : RawOpDecl) (c : TraitCompilation) :
+    RegionKind :=
+  match suppliedRegionKind c with
+  | .graph => .graph
+  | .ssacfg => .ssacfg
+  | .unknown =>
+      if raw.traitsComplete && traitChannelsClosed raw.traits &&
+          !claimsRegionKindInterface c then .ssacfg else .unknown
+
+/-- Recorded absence of `RegionKindInterface` membership, when the
+SSACFG evidence above rests on it. -/
+def regionKindAbsenceClaim (raw : RawOpDecl)
+    (c : TraitCompilation) : List InterfaceClaim :=
+  if regionKindEvidence raw c = .ssacfg &&
+      suppliedRegionKind c = .unknown then
+    [⟨⟨.op, ⟨"mlir", "RegionKindInterface"⟩⟩, .declared, .reject,
+      .reject, .reject,
+      "RegionKindInterface.h registered-op rule"⟩]
+  else []
+
+/-- Recorded absence of `DestinationStyleOpInterface` membership:
+complete capture over closed trait channels with no such claim is
+declaration evidence the operation definition does not implement
+it, so its checking obligation is discharged by absence rather
+than left unknown for every operation. An externally attached
+claim still conflicts with the recorded absence by consensus and
+leaves membership unknown. -/
+def destinationStyleAbsenceClaim (raw : RawOpDecl)
+    (c : TraitCompilation) : List InterfaceClaim :=
+  if raw.traitsComplete && traitChannelsClosed raw.traits &&
+      !(c.interfaces.any (fun claim =>
+        decide (claim.interface =
+          ⟨.op, ⟨"mlir", "DestinationStyleOpInterface"⟩⟩) &&
+        claim.membership ≠ .reject)) then
+    [⟨⟨.op, ⟨"mlir", "DestinationStyleOpInterface"⟩⟩, .declared,
+      .reject, .reject, .reject, "ODS trait list absence"⟩]
+  else []
+
+/-- SSACFG evidence requires complete closed trait capture: an
+incomplete list leaves the kind unknown, never defaulted. -/
+theorem regionKindEvidence_unknown_of_incomplete {raw : RawOpDecl}
+    {c : TraitCompilation} (h : raw.traitsComplete = false)
+    (hs : suppliedRegionKind c = .unknown) :
+    regionKindEvidence raw c = .unknown := by
+  simp [regionKindEvidence, hs, h]
+
+/-- A claimed `RegionKindInterface` blocks SSACFG evidence: its
+`getRegionKind` body, not absence, determines the kind. -/
+theorem regionKindEvidence_unknown_of_claimed {raw : RawOpDecl}
+    {c : TraitCompilation} (h : claimsRegionKindInterface c = true)
+    (hs : suppliedRegionKind c = .unknown) :
+    regionKindEvidence raw c = .unknown := by
+  simp [regionKindEvidence, hs, h]
+
+/-- Complete capture over closed trait channels, dependent traits
+included, with no `RegionKindInterface` claim is positive SSACFG
+evidence, and the absence it rests on is recorded. Generated
+declarations carry the same evidence when their template trait
+list, dependent traits and `implements` interfaces included, is
+captured completely; an unclassified entry breaks the chain. -/
+theorem regionKindEvidence_ssacfg_of_complete {raw : RawOpDecl}
+    {c : TraitCompilation} (hcomplete : raw.traitsComplete = true)
+    (hclosed : traitChannelsClosed raw.traits = true)
+    (hclaim : claimsRegionKindInterface c = false)
+    (hs : suppliedRegionKind c = .unknown) :
+    regionKindEvidence raw c = .ssacfg ∧
+      regionKindAbsenceClaim raw c =
+        [⟨⟨.op, ⟨"mlir", "RegionKindInterface"⟩⟩, .declared, .reject,
+          .reject, .reject,
+          "RegionKindInterface.h registered-op rule"⟩] := by
+  constructor
+  · simp [regionKindEvidence, hs, hcomplete, hclosed, hclaim]
+  · simp [regionKindAbsenceClaim, regionKindEvidence, hs, hcomplete,
+      hclosed, hclaim]
+
+/- A captured `SubstLeaves`/`Concat` rewrite compiles the rewritten
+leaf on its own body: no declaration-axis reason remains. -/
+#guard (compilePred "DictArrayAttr" .wholeOp
+  (.concat "all_of(" ");"
+    (.substLeaves "$_self" "attr"
+      (.cPred "(isa<DictionaryAttr>($_self))")))).2
+  == ["cpred-leaf:DictArrayAttr"]
+
+/-- Which exactness axis a downgrade reason belongs to. A body reason
+records a declared name whose body is not modeled: hook, verifier,
+interface, native-trait, and C++ predicate bodies, and attribute
+defaults whose text is carried verbatim. Every other reason records
+declaration structure ingestion lost or could not determine, and an
+unrecognized reason fails closed onto the declaration axis. -/
+def reasonIsBody (reason : String) : Bool :=
+  ["hook:", "cpred-leaf:", "native-trait-contract:",
+   "param-native-trait-contract:", "gen-internal-trait-contract:",
+   "trait-contract-opaque:", "interface-contract-unregistered:",
+   "interface-verify-opaque:", "interface-membership-conditional:",
+   "attribute-default-opaque:", "static-effect-parameters-opaque:",
+   "parameter-default-opaque:", "parameter-hook:"].any
+    (fun pfx => reason.startsWith pfx)
+
+/-- Two-axis exactness from a downgrade reason list: each axis is at
+its top exactly when no reason of its kind was recorded. -/
+def exactnessOfReasons (reasons : List String) : Exactness where
+  declaration :=
+    match reasons.filter (fun r => !reasonIsBody r) with
+    | [] => .exact
+    | rs => .inexact rs
+  body :=
+    match reasons.filter reasonIsBody with
+    | [] => .modeled
+    | rs => .unmodeled rs
+
+theorem exactnessOfReasons_declaration_exact {reasons : List String} :
+    (exactnessOfReasons reasons).declaration = .exact ↔
+      reasons.filter (fun r => !reasonIsBody r) = [] := by
+  unfold exactnessOfReasons
+  cases h : reasons.filter (fun r => !reasonIsBody r) <;> simp [h]
+
+theorem exactnessOfReasons_body_modeled {reasons : List String} :
+    (exactnessOfReasons reasons).body = .modeled ↔
+      reasons.filter reasonIsBody = [] := by
+  unfold exactnessOfReasons
+  cases h : reasons.filter reasonIsBody <;> simp [h]
+
+/-- Unqualified exactness is the empty reason list: both axes at
+their top, no reason of either kind. -/
+theorem exactnessOfReasons_isExact_iff {reasons : List String} :
+    (exactnessOfReasons reasons).isExact = true ↔ reasons = [] := by
+  rw [Exactness.isExact_iff, exactnessOfReasons_declaration_exact,
+    exactnessOfReasons_body_modeled]
+  constructor
+  · intro h
+    cases reasons with
+    | nil => rfl
+    | cons r rs =>
+        by_cases hb : reasonIsBody r = true <;>
+          simp [hb] at h
+  · intro h
+    simp [h]
+
+/- A hook alone leaves the declaration axis exact and the body axis
+unmodeled: hook existence is a declaration fact, its body is not. -/
+#guard exactnessOfReasons ["hook:hasVerifier"] ==
+  ⟨.exact, .unmodeled ["hook:hasVerifier"]⟩
+
+/- An anonymous constraint alone leaves the body axis modeled and
+the declaration axis inexact: identity was not captured. -/
+#guard exactnessOfReasons ["anonymous-constraint:body"] ==
+  ⟨.inexact ["anonymous-constraint:body"], .modeled⟩
+
+/-- Whether an index-attribute argument's generated slot is captured
+in the raw schema: the generator template declares
+`DefaultValuedOptionalAttr<RankedI64ElementsAttr<[size]>, "{defaults}">`
+as an inherent attribute, where `size` is the index-attribute map's
+result count and the defaults are the argument's default indices.
+Name, storage, presence, default text, and constraint identity must
+all match; a slot that merely shares the name captures nothing. -/
+def indexAttrSlotCaptured (raw : RawOpDecl)
+    (arg : Linalg.DeclArg) : Bool :=
+  match arg.indexAttrMap with
+  | none => false
+  | some map =>
+      arg.defaultIndices.length = map.results.length &&
+      raw.attributes.any (fun slot =>
+        slot.name = arg.name &&
+        slot.storage = .inherentAttribute &&
+        slot.constraint.name =
+          s!"RankedI64ElementsAttr<[{map.results.length}]>" &&
+        match slot.presence with
+        | some p =>
+            p.mayBeAbsent &&
+            p.defaultValue = some
+              ("{ " ++ String.intercalate ", "
+                (arg.defaultIndices.map toString) ++ " }")
+        | none => false)
+
+/-- The structured-semantics downgrade component: declared
+structured semantics that was not captured. Captured semantics
+carried in the declaration dissolves it, as does a captured
+generated index-attribute slot; an uncaptured slot stays named. -/
+def structuredReason (raw : RawOpDecl) : List String :=
+  (if raw.structuredDeclared && raw.structured.isNone then
+     ["structured-op-semantics:indexing-maps-iterator-types-assignments"]
+   else []) ++
+  (match raw.structured with
+   | none => []
+   | some d => (d.args.filter
+       (fun a => a.kind = .indexAttr &&
+         !indexAttrSlotCaptured raw a)).map
+       (fun a => s!"structured-index-attr-slot:{a.name}"))
+
+theorem structuredReason_of_carried {raw : RawOpDecl}
+    {d : Linalg.DeclSemantics}
+    (hcarried : raw.structured = some d)
+    (hindex : d.args.filter (fun a => a.kind = .indexAttr) = []) :
+    structuredReason raw = [] := by
+  have hnone : d.args.filter
+      (fun a => a.kind = .indexAttr &&
+        !indexAttrSlotCaptured raw a) = [] := by
+    rw [List.filter_eq_nil_iff]
+    intro a ha
+    simp only [Bool.and_eq_true, Bool.not_eq_true,
+      decide_eq_true_eq]
+    intro hk
+    have : a ∈ d.args.filter (fun a => a.kind = .indexAttr) :=
+      List.mem_filter.mpr ⟨ha, by simp [hk]⟩
+    simp [hindex] at this
+  simp [structuredReason, hcarried, hnone]
+
+/-- Captured generated index-attribute slots dissolve their
+declaration-axis reason component. -/
+theorem structuredReason_of_index_slots_captured
+    {raw : RawOpDecl} {d : Linalg.DeclSemantics}
+    (hcarried : raw.structured = some d)
+    (hcaptured : ∀ a ∈ d.args, a.kind = .indexAttr →
+      indexAttrSlotCaptured raw a = true) :
+    structuredReason raw = [] := by
+  have hnone : d.args.filter
+      (fun a => a.kind = .indexAttr &&
+        !indexAttrSlotCaptured raw a) = [] := by
+    rw [List.filter_eq_nil_iff]
+    intro a ha
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    rintro ⟨hk, hnot⟩
+    simp [hcaptured a ha hk] at hnot
+  simp [structuredReason, hcarried, hnone]
+
+/-- An uncaptured generated index-attribute slot stays a named
+declaration-axis reason, never a silent drop. -/
+theorem structuredReason_index_slot_uncaptured
+    {raw : RawOpDecl} {d : Linalg.DeclSemantics}
+    {arg : Linalg.DeclArg}
+    (hcarried : raw.structured = some d)
+    (hmem : arg ∈ d.args) (hkind : arg.kind = .indexAttr)
+    (huncaptured : indexAttrSlotCaptured raw arg = false) :
+    s!"structured-index-attr-slot:{arg.name}" ∈
+      structuredReason raw := by
+  simp only [structuredReason, hcarried]
+  apply List.mem_append_right
+  apply List.mem_map.mpr
+  exact ⟨arg, List.mem_filter.mpr
+    ⟨hmem, by simp [hkind, huncaptured]⟩, rfl⟩
+
+/-- The captured destination-style init slot, when it names exactly
+one declared operand slot. A captured name matching no slot or
+several is not evidence and supplies nothing. -/
+def dpsInitSlotOf (raw : RawOpDecl) : Option String :=
+  match raw.dpsInitSlot with
+  | some name =>
+      if (raw.operands.filter (fun s => s.name = name)).length = 1
+      then some name else none
+  | none => none
+
 /-- Downgrade reasons for a raw declaration against the registries.
-Exact classification is defined as this list being empty, so every
-reason source must appear here. -/
+Unqualified exact classification is defined as this list being empty,
+so every reason source must appear here. -/
 def interpretReasons (reg : TraitRegistry) (ireg : InterfaceRegistry)
     (raw : RawOpDecl) : List String :=
   let compiled := compileTraits reg ireg raw.traits
   (compileSlots .operand raw.operands).2 ++
     (compileSlots .result raw.results).2 ++
     (compileAttrs raw.attributes).2.2 ++
-    (compileRegionSlots (suppliedRegionKind compiled) raw.regions).2 ++
+    (compileRegionSlots (regionKindEvidence raw compiled) raw.regions).2 ++
     (compileSuccessorSlots raw.successors).2 ++
-    (if raw.regions.isEmpty ∨ suppliedRegionKind compiled ≠ .unknown
+    (if raw.regions.isEmpty ∨ regionKindEvidence raw compiled ≠ .unknown
      then []
      else if compiled.regionKinds.isEmpty then
        raw.regions.map (fun r => s!"region-kind-unregistered:{r.name}")
      else ["region-kind-conflict"]) ++
     compiled.reasons ++
-    raw.hooks.map (fun h => s!"hook:{h}") ++
+    (raw.hooks.filter (fun h =>
+      !(verifierHookModeled raw.dialect raw.mnemonic h) &&
+      !((h = "extraClassDeclaration" &&
+          raw.extraClassDeclaration.isSome) ||
+        (h = "extraClassDefinition" &&
+          raw.extraClassDefinition.isSome)))).map
+      (fun h => s!"hook:{h}") ++
+    (match raw.extraClassDeclaration with
+     | some text => [extraClassAuditReason "extraClassDeclaration" text]
+     | none => []) ++
+    (match raw.extraClassDefinition with
+     | some text => [extraClassAuditReason "extraClassDefinition" text]
+     | none => []) ++
     (raw.decorators.filterMap (fun
       | .unresolved name => some s!"decorator-unresolved:{name}"
-      | .effect _ => none))
+      | .effect _ => none)) ++
+    structuredReason raw ++
+    (match raw.dpsInitSlot with
+     | some name =>
+         if dpsInitSlotOf raw = some name then []
+         else [s!"dps-init-slot-unresolved:{name}"]
+     | none => []) ++
+    (match raw.assemblyFormat with
+     | some format =>
+         if (format.splitOn "custom<").length > 1
+         then ["hook:assemblyFormat-custom"] else []
+     | none => [])
+
+/- A captured declarative assembly format is declaration data and
+records no downgrade reason; a custom directive names a C++
+parser/printer body and downgrades on the body axis. -/
+example :
+    let raw : RawOpDecl :=
+      { dialect := "example", mnemonic := "op"
+        operands := [], results := [], attributes := []
+        regions := [], successors := [], traits := [], hooks := []
+        provenance := "example"
+        assemblyFormat := some "`(` $input `)` attr-dict" }
+    interpretReasons coreTraitRegistry coreInterfaceRegistry raw = [] := by
+  native_decide
+
+example :
+    let raw : RawOpDecl :=
+      { dialect := "example", mnemonic := "op"
+        operands := [], results := [], attributes := []
+        regions := [], successors := [], traits := [], hooks := []
+        provenance := "example"
+        assemblyFormat := some "custom<SomeParser>($input)" }
+    interpretReasons coreTraitRegistry coreInterfaceRegistry raw =
+      ["hook:assemblyFormat-custom"] := by
+  native_decide
+
+/- Captured extra-class text is audited: accessor-only text is a
+non-WF body reason, a declared verifier blocks by name, and
+uncaptured text keeps the generic WF-blocking hook reason. -/
+example :
+    let raw : RawOpDecl :=
+      { dialect := "example", mnemonic := "op"
+        operands := [], results := [], attributes := []
+        regions := [], successors := [], traits := []
+        hooks := ["extraClassDeclaration"]
+        provenance := "example"
+        extraClassDeclaration :=
+          some "Value getViewSource() { return getSource(); }" }
+    interpretReasons coreTraitRegistry coreInterfaceRegistry raw =
+      ["hook:extraClassDeclaration:audited-nonwf"] := by
+  native_decide
+
+example :
+    let raw : RawOpDecl :=
+      { dialect := "example", mnemonic := "op"
+        operands := [], results := [], attributes := []
+        regions := [], successors := [], traits := []
+        hooks := ["extraClassDeclaration"]
+        provenance := "example"
+        extraClassDeclaration := some "LogicalResult verify();" }
+    interpretReasons coreTraitRegistry coreInterfaceRegistry raw =
+      ["hook:extraClassDeclaration:wf:verify"] := by
+  native_decide
+
+example :
+    let raw : RawOpDecl :=
+      { dialect := "example", mnemonic := "op"
+        operands := [], results := [], attributes := []
+        regions := [], successors := [], traits := []
+        hooks := ["extraClassDeclaration"]
+        provenance := "example" }
+    interpretReasons coreTraitRegistry coreInterfaceRegistry raw =
+      ["hook:extraClassDeclaration"] := by
+  native_decide
 
 /-- Structural traits whose presence imposes a well-formedness
 obligation (`Essence.WellFormed.traitObligations`) or terminator
@@ -904,31 +2196,22 @@ def obligationTraitNames : List String :=
    "SameTypeOperands", "SameOperandsAndResultType",
    "SameOperandsShape", "SameOperandsAndResultShape",
    "SameOperandsElementType", "SameOperandsAndResultElementType",
-   "Terminator", "NoTerminator"]
+   "Elementwise", "Terminator", "NoTerminator", "ReturnLike",
+   "AffineScope", "AutomaticAllocationScope"]
 
-/-- Whether every declared trait channel is closed: native and
-generator-internal traits and trait lists over them, plus static
-effect lists. Predicate, parameterized, interface, and unclassified
-traits may carry dependent traits the raw data does not record, so
-their presence leaves trait absence undetermined. -/
-def traitChannelsClosed : List RawTrait → Bool
-  | [] => true
-  | .native _ :: rest => traitChannelsClosed rest
-  | .genInternal _ :: rest => traitChannelsClosed rest
-  | .staticEffects _ _ :: rest => traitChannelsClosed rest
-  | .traitList _ members :: rest =>
-      traitChannelsClosed members && traitChannelsClosed rest
-  | _ :: _ => false
 
-/-- Recorded absence of obligation traits. The ODS trait list of a
-declaration is exhaustive for the operation definition, so when
-interpretation is exact and every trait channel is closed, an
-obligation trait with no recorded claim is absent, not unknown.
-Otherwise absence stays unrecorded and therefore unknown: a hook, an
-unregistered trait, or an open trait channel could still supply it. -/
-def absenceClaims (raw : RawOpDecl) (reasons : List String)
+/-- Recorded absence of obligation traits. Trait presence is fixed
+by the generated operation definition, whose trait list is the ODS
+trait list with dependent traits included; hooks and external
+interface registration do not supply trait markings. So when
+ingestion captured that list completely over closed channels, an
+obligation trait with no recorded claim is absent, not unknown —
+regardless of body-axis reasons, which record unmodeled bodies, not
+uncaptured markings. Otherwise absence stays unrecorded and
+therefore unknown. -/
+def absenceClaims (raw : RawOpDecl)
     (summary : MechanismSummary) : List TraitClaim :=
-  if reasons.isEmpty && traitChannelsClosed raw.traits then
+  if raw.traitsComplete && traitChannelsClosed raw.traits then
     (obligationTraitNames.filter (fun name =>
       !(summary.traits.any (fun t => decide (t.id = ⟨"ods", name⟩))))).map
       (fun name => ⟨⟨"ods", name⟩, .reject, "ODS trait list absence"⟩)
@@ -938,9 +2221,10 @@ def absenceClaims (raw : RawOpDecl) (reasons : List String)
 Returns the declaration and its mechanism summary: the schema formula
 conjoins predicate-trait predicates, while trait and interface claims,
 effects, and speculatability land in the summary, keeping their
-exactness separate. Region kind comes from a registered contract only
-when every supplied kind agrees; otherwise it is `unknown` with a named
-reason. Classification is `exact` exactly when no reason was recorded. -/
+exactness separate. Region kind comes from declaration evidence
+(`regionKindEvidence`); without it, it is `unknown` with a named
+reason. Exactness is two-axis over the recorded reasons; unqualified
+`exact` holds exactly when no reason was recorded. -/
 def interpret (reg : TraitRegistry) (ireg : InterfaceRegistry)
     (raw : RawOpDecl) : Declaration × MechanismSummary :=
   let (operands, _) := compileSlots .operand raw.operands
@@ -953,7 +2237,7 @@ def interpret (reg : TraitRegistry) (ireg : InterfaceRegistry)
   let inherentAttrs := inherentAttrs ++ compiled.generatedAttrs.filter
     (fun slot => slot.name ∉
       (properties ++ inherentAttrs).map AttrSlot.name)
-  let regionKind := suppliedRegionKind compiled
+  let regionKind := regionKindEvidence raw compiled
   let (regions, _) := compileRegionSlots regionKind raw.regions
   let (successors, _) := compileSuccessorSlots raw.successors
   let reasons := interpretReasons reg ireg raw
@@ -961,11 +2245,16 @@ def interpret (reg : TraitRegistry) (ireg : InterfaceRegistry)
      schema := ⟨operands, results, properties, inherentAttrs, regions,
        successors, compiled.formula⟩
      provenance := raw.provenance
-     importClass := if reasons.isEmpty then .exact
-       else .opaqueBoundary reasons },
+     exactness := exactnessOfReasons reasons
+     structured := raw.structured
+     dpsInitSlot := dpsInitSlotOf raw
+     cppClassName := raw.cppClassName },
    { compiled.summary with
+     interfaces := compiled.summary.interfaces ++
+       regionKindAbsenceClaim raw compiled ++
+       destinationStyleAbsenceClaim raw compiled
      traits := compiled.summary.traits ++
-       absenceClaims raw reasons compiled.summary
+       absenceClaims raw compiled.summary
      -- Decorator effects are definite per-slot contributions. They
      -- join a known total, so a `NoMemoryEffect` trait contradicted
      -- by a decorator cannot yield accepted purity. They do not
@@ -1039,52 +2328,89 @@ theorem interpret_successors_length (reg : TraitRegistry)
   unfold interpret
   simp [compileSuccessorSlots]
 
+/-- Captured structured semantics is carried into the kernel
+declaration unchanged; interpretation does not drop it. -/
+theorem interpret_structured (reg : TraitRegistry)
+    (ireg : InterfaceRegistry) (raw : RawOpDecl) :
+    (interpret reg ireg raw).1.structured = raw.structured := rfl
+
+/-- Declared structured semantics that was not captured is a named
+declaration-axis reason, never a silent drop. -/
+theorem interpretReasons_structured_missing
+    (reg : TraitRegistry) (ireg : InterfaceRegistry)
+    {raw : RawOpDecl} (hdecl : raw.structuredDeclared = true)
+    (hmissing : raw.structured = none) :
+    "structured-op-semantics:indexing-maps-iterator-types-assignments"
+      ∈ interpretReasons reg ireg raw := by
+  unfold interpretReasons
+  apply List.mem_append_left
+  apply List.mem_append_left
+  apply List.mem_append_right
+  simp [structuredReason, hdecl, hmissing]
+
+/-- Captured structured semantics dissolves that reason component:
+the data is in the declaration, so the declaration axis no longer
+records its loss. Body-axis reasons are unaffected. -/
+theorem interpretReasons_structured_carried
+    {raw : RawOpDecl} {d : Linalg.DeclSemantics}
+    (hcarried : raw.structured = some d)
+    (hindex : d.args.filter (fun a => a.kind = .indexAttr) = []) :
+    structuredReason raw = [] :=
+  structuredReason_of_carried hcarried hindex
+
 /-- A compiled predicate with no downgrade reason contains no opaque
 leaf. Exactness cannot be claimed over an opaque boundary. -/
+theorem compilePredWith_opaqueFree_of_no_reasons
+    {subs : List LeafRewrite} {owner : String} {dep : DepScope}
+    {p : RawPred} (h : (compilePredWith subs owner dep p).2 = []) :
+    (compilePredWith subs owner dep p).1.opaqueFree = true := by
+  induction p generalizing subs with
+  | cPred code =>
+      simp only [compilePredWith, List.foldl_reverse] at h ⊢
+      generalize List.foldr (fun x y => x.apply y) code subs =
+        rewritten at h ⊢
+      by_cases ht : rewritten = "true" ∨ rewritten = "(true)"
+      · rw [if_pos ht]; rfl
+      · rw [if_neg ht] at h ⊢
+        by_cases hf : rewritten = "false" ∨ rewritten = "(false)"
+        · rw [if_pos hf]; rfl
+        · rw [if_neg hf] at h ⊢
+          by_cases hk : rewritten =
+              "::llvm::isa<::mlir::TokenType>($_self)" ∨
+              rewritten =
+              "(::llvm::isa<::mlir::TokenType>($_self))"
+          · rw [if_pos hk]; rfl
+          · rw [if_neg hk] at h ⊢
+            cases hp : parseTermPredFormula rewritten with
+            | none => simp [hp] at h
+            | some formula =>
+                have := parseTermPredFormula_opaqueFree hp
+                simp [hp, this]
+  | and lhs rhs ihl ihr =>
+      simp only [compilePredWith] at h ⊢
+      have h' := List.append_eq_nil_iff.mp h
+      simp [Formula.opaqueFree, ihl h'.1, ihr h'.2]
+  | or lhs rhs ihl ihr =>
+      simp only [compilePredWith] at h ⊢
+      have h' := List.append_eq_nil_iff.mp h
+      simp [Formula.opaqueFree, ihl h'.1, ihr h'.2]
+  | neg child ih =>
+      simp only [compilePredWith] at h ⊢
+      simp [Formula.opaqueFree, ih h]
+  | substLeaves pattern replacement child ih =>
+      simp only [compilePredWith] at h ⊢
+      by_cases he : pattern.isEmpty
+      · simp [he] at h
+      · simp only [he, Bool.false_eq_true, ite_false] at h ⊢
+        exact ih h
+  | concat pre suf child ih =>
+      simp only [compilePredWith] at h ⊢
+      exact ih h
+
 theorem compilePred_opaqueFree_of_no_reasons {owner : String} {dep : DepScope}
     {p : RawPred} (h : (compilePred owner dep p).2 = []) :
-    (compilePred owner dep p).1.opaqueFree = true := by
-  induction p with
-  | cPred code =>
-      by_cases ht : code = "true" ∨ code = "(true)"
-      · cases ht <;> simp [compilePred, *, Formula.opaqueFree]
-      · by_cases hf : code = "false" ∨ code = "(false)"
-        · cases hf <;> simp [compilePred, *, Formula.opaqueFree]
-        · simp only [not_or] at ht hf
-          simp [compilePred, ht.1, ht.2, hf.1, hf.2] at h
-  | and lhs rhs ihl ihr =>
-      simp only [compilePred] at h
-      have h' := List.append_eq_nil_iff.mp h
-      simp [compilePred, Formula.opaqueFree, ihl h'.1, ihr h'.2]
-  | or lhs rhs ihl ihr =>
-      simp only [compilePred] at h
-      have h' := List.append_eq_nil_iff.mp h
-      simp [compilePred, Formula.opaqueFree, ihl h'.1, ihr h'.2]
-  | neg child ih =>
-      simp only [compilePred] at h
-      simp [compilePred, Formula.opaqueFree, ih h]
-  | substLeaves _ _ child _ =>
-      simp [compilePred] at h
-
-/-- Exact classification implies no hook was present: a hook records a
-reason, and exact requires the reason list to be empty. -/
-theorem interpret_exact_no_hooks {reg : TraitRegistry}
-    {ireg : InterfaceRegistry} {raw : RawOpDecl}
-    (h : (interpret reg ireg raw).1.importClass = .exact) :
-    raw.hooks = [] := by
-  by_contra hne
-  obtain ⟨hook, hhook⟩ := List.exists_mem_of_ne_nil _ hne
-  have hmem : s!"hook:{hook}" ∈ interpretReasons reg ireg raw := by
-    unfold interpretReasons
-    apply List.mem_append_left
-    apply List.mem_append_right
-    exact List.mem_map.mpr ⟨hook, hhook, rfl⟩
-  cases hr : (interpretReasons reg ireg raw).isEmpty with
-  | true =>
-      rw [List.isEmpty_iff] at hr
-      rw [hr] at hmem
-      simp at hmem
-  | false => simp [interpret, hr] at h
+    (compilePred owner dep p).1.opaqueFree = true :=
+  compilePredWith_opaqueFree_of_no_reasons h
 
 /-- Exact classification means the full reason list is empty: every
 reason source, region and successor constraints included, contributed
@@ -1093,9 +2419,46 @@ theorem interpret_exact_reasons {reg : TraitRegistry}
     {ireg : InterfaceRegistry} {raw : RawOpDecl}
     (h : (interpret reg ireg raw).1.importClass = .exact) :
     interpretReasons reg ireg raw = [] := by
-  cases hr : (interpretReasons reg ireg raw).isEmpty with
-  | true => exact List.isEmpty_iff.mp hr
-  | false => simp [interpret, hr] at h
+  unfold Declaration.importClass Exactness.importClass at h
+  split at h
+  · rename_i hexact
+    exact exactnessOfReasons_isExact_iff.mp hexact
+  · simp at h
+
+/-- Exact classification implies every present hook is accounted
+for: a modeled verifier hook, or captured extra-class text whose
+audit reason is itself absent only when no such text was captured.
+An unmodeled, uncaptured hook records a reason, and exact requires
+the reason list to be empty. -/
+theorem interpret_exact_hooks_accounted {reg : TraitRegistry}
+    {ireg : InterfaceRegistry} {raw : RawOpDecl}
+    (h : (interpret reg ireg raw).1.importClass = .exact)
+    {hook : String} (hhook : hook ∈ raw.hooks) :
+    verifierHookModeled raw.dialect raw.mnemonic hook = true ∨
+      (hook = "extraClassDeclaration" &&
+        raw.extraClassDeclaration.isSome) ||
+      (hook = "extraClassDefinition" &&
+        raw.extraClassDefinition.isSome) := by
+  by_contra hcon
+  push_neg at hcon
+  obtain ⟨hmodeled, hcap⟩ := hcon
+  have hmem : s!"hook:{hook}" ∈ interpretReasons reg ireg raw := by
+    have hfilter : hook ∈ raw.hooks.filter (fun h =>
+        !(verifierHookModeled raw.dialect raw.mnemonic h) &&
+        !((h = "extraClassDeclaration" &&
+            raw.extraClassDeclaration.isSome) ||
+          (h = "extraClassDefinition" &&
+            raw.extraClassDefinition.isSome))) :=
+      List.mem_filter.mpr ⟨hhook, by
+        simp only [Bool.and_eq_true, Bool.not_eq_true]
+        exact ⟨by simpa using hmodeled, by simp [hcap]⟩⟩
+    unfold interpretReasons
+    exact List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_left _ (List.mem_append_left _
+      (List.mem_append_right _
+        (List.mem_map.mpr ⟨hook, hfilter, rfl⟩)))))))
+  exact List.ne_nil_of_mem hmem (interpret_exact_reasons h)
 
 /-- A compiled constraint with no downgrade reason contains no opaque
 leaf, for every slot kind. -/
@@ -1103,11 +2466,7 @@ theorem compileConstraint_opaqueFree_of_no_reasons {dep : DepScope}
     {slotName : String} {constraint : RawConstraint}
     (h : (compileConstraint dep slotName constraint).2 = []) :
     (compileConstraint dep slotName constraint).1.opaqueFree = true := by
-  unfold compileConstraint at h ⊢
-  by_cases ha : constraint.name.startsWith "anonymous_"
-  · simp [ha] at h
-  · simp only [ha, Bool.false_eq_true, ite_false] at h ⊢
-    exact compilePred_opaqueFree_of_no_reasons h
+  exact compilePred_opaqueFree_of_no_reasons h
 
 /-- Region-constraint reasons reach the declaration reason list: an
 uncompiled region predicate cannot be silently dropped on the way to
@@ -1115,11 +2474,11 @@ classification. -/
 theorem interpretReasons_region_constraint_mem {reg : TraitRegistry}
     {ireg : InterfaceRegistry} {raw : RawOpDecl} {reason : String}
     (h : reason ∈ (compileRegionSlots
-      (suppliedRegionKind (compileTraits reg ireg raw.traits))
+      (regionKindEvidence raw (compileTraits reg ireg raw.traits))
       raw.regions).2) :
     reason ∈ interpretReasons reg ireg raw := by
-  simp only [interpretReasons, List.mem_append]
-  exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inr h)))))
+  unfold interpretReasons
+  exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ h))))))))))
 
 /-- Successor-constraint reasons likewise reach the declaration reason
 list. -/
@@ -1127,8 +2486,8 @@ theorem interpretReasons_successor_constraint_mem {reg : TraitRegistry}
     {ireg : InterfaceRegistry} {raw : RawOpDecl} {reason : String}
     (h : reason ∈ (compileSuccessorSlots raw.successors).2) :
     reason ∈ interpretReasons reg ireg raw := by
-  simp only [interpretReasons, List.mem_append]
-  exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inr h))))
+  unfold interpretReasons
+  exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ h)))))))))
 
 /-- Exact classification implies every successor constraint compiled
 without reasons, hence without an opaque leaf. -/
@@ -1149,7 +2508,7 @@ theorem interpret_exact_region_constraints {reg : TraitRegistry}
     {ireg : InterfaceRegistry} {raw : RawOpDecl}
     (h : (interpret reg ireg raw).1.importClass = .exact) :
     (compileRegionSlots
-      (suppliedRegionKind (compileTraits reg ireg raw.traits))
+      (regionKindEvidence raw (compileTraits reg ireg raw.traits))
       raw.regions).2 = [] := by
   by_contra hne
   obtain ⟨reason, hmem⟩ := List.exists_mem_of_ne_nil _ hne
@@ -1204,9 +2563,8 @@ theorem interpret_exact_no_attr_default {reg : TraitRegistry}
     | some _ => rfl
   have hmem : s!"attribute-default-opaque:{a.name}" ∈
       interpretReasons reg ireg raw := by
-    simp only [interpretReasons, List.mem_append]
-    exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inr
-      (compileAttrs_default_reason_mem ha hsome)))))))
+    unfold interpretReasons
+    exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _ (compileAttrs_default_reason_mem ha hsome))))))))))))
   rw [interpret_exact_reasons h] at hmem
   simp at hmem
 
@@ -1313,8 +2671,12 @@ theorem interpretReasons_unresolved_decorator_mem
     (h : RawDecorator.unresolved name ∈ raw.decorators) :
     s!"decorator-unresolved:{name}" ∈ interpretReasons reg ireg raw := by
   unfold interpretReasons
+  apply List.mem_append_left
+  apply List.mem_append_left
+  apply List.mem_append_left
   apply List.mem_append_right
-  exact List.mem_filterMap.mpr ⟨.unresolved name, h, rfl⟩
+  exact List.mem_filterMap.mpr
+    ⟨RawDecorator.unresolved name, h, rfl⟩
 
 /-- Recursive memory effects downgrade classification while contributing
 an explicit unknown effect summary: purity is blocked, not defaulted. -/
@@ -1372,9 +2734,7 @@ example :
     (compileRegionSlots .unknown
       [⟨"region", .single,
         ⟨"anonymous_1", .cPred "(::llvm::hasNItems($_self, n))"⟩⟩]).2
-      ≠ [] := by
-  simp [compileRegionSlots, compileRegionSlot, parseBlockCount,
-    compileConstraint, compilePred]
+      ≠ [] := by decide
 
 /-- A segment-size trait generates its inherent attribute slot in the
 interpreted schema, so carrying `operandSegmentSizes` is declared
@@ -1383,7 +2743,8 @@ example :
     "operandSegmentSizes" ∈
       ((interpret coreTraitRegistry coreInterfaceRegistry
         ⟨"example", "op", [], [], [], [], [],
-          [.native "AttrSizedOperandSegments"], [], "example", []⟩).1.schema
+          [.native "AttrSizedOperandSegments"], [], "example", [],
+          false, false, none, none, none, none, none, none⟩).1.schema
         |>.inherentAttrs |>.map AttrSlot.name) := by
   simp [interpret, compileTraits, compileTrait,
     compileTrait.compileContract, TraitRegistry.lookup,
@@ -1444,34 +2805,69 @@ example :
 #print axioms compileTrait_native_no_reasons
 #print axioms compileTrait_interface_no_reasons
 #print axioms TraitCompilation.summary_pure_ne_accept_of_no_effects
-#print axioms interpret_exact_no_hooks
+#print axioms interpret_exact_hooks_accounted
 #print axioms compileAttrs_default_reason_mem
 #print axioms interpret_exact_no_attr_default
 #print axioms compileRegionSlot_sized
-/-- A non-empty reason list records no trait absence: absence is not
-borrowed from an opaque declaration. -/
-theorem absenceClaims_of_reasons {raw : RawOpDecl}
-    {reasons : List String} {summary : MechanismSummary}
-    (h : reasons ≠ []) : absenceClaims raw reasons summary = [] := by
+/-- Incomplete trait capture records no trait absence: absence is
+not borrowed from an uncaptured trait list. -/
+theorem absenceClaims_of_incomplete {raw : RawOpDecl}
+    {summary : MechanismSummary}
+    (h : raw.traitsComplete = false) :
+    absenceClaims raw summary = [] := by
   simp [absenceClaims, h]
 
-/-- Exact interpretation over closed trait channels records an
+/-- An unclassified trait channel records no trait absence. -/
+theorem absenceClaims_of_open {raw : RawOpDecl}
+    {summary : MechanismSummary}
+    (h : traitChannelsClosed raw.traits = false) :
+    absenceClaims raw summary = [] := by
+  simp [absenceClaims, h]
+
+/-- Complete capture over closed trait channels records an
 obligation trait with no claim as absent. -/
 theorem absenceClaims_mem {raw : RawOpDecl} {summary : MechanismSummary}
-    {name : String} (hclosed : traitChannelsClosed raw.traits = true)
+    {name : String} (hcomplete : raw.traitsComplete = true)
+    (hclosed : traitChannelsClosed raw.traits = true)
     (hname : name ∈ obligationTraitNames)
     (hclaim : ∀ t ∈ summary.traits, t.id ≠ ⟨"ods", name⟩) :
     ⟨⟨"ods", name⟩, .reject, "ODS trait list absence"⟩ ∈
-      absenceClaims raw [] summary := by
-  simp only [absenceClaims, hclosed, List.isEmpty_nil, Bool.true_and,
-    if_true]
+      absenceClaims raw summary := by
+  simp only [absenceClaims, hcomplete, hclosed, Bool.true_and, if_true]
   apply List.mem_map.mpr
   refine ⟨name, List.mem_filter.mpr ⟨hname, ?_⟩, rfl⟩
   simp [List.any_eq_false]
   exact hclaim
 
+
+/-- A dependent trait is present by declaration, and complete trait
+capture records obligation-trait absence even when a hook leaves the
+body axis unmodeled: the hook does not supply trait markings. -/
+example :
+    let raw : RawOpDecl :=
+      { dialect := "example", mnemonic := "op"
+        operands := [], results := [], attributes := []
+        regions := [], successors := []
+        traits := [.withDependents
+          (.interfaceTrait ⟨.op, ⟨"mlir", "DataLayoutOpInterface"⟩⟩
+            true false)
+          [.native "IsolatedFromAbove"]]
+        hooks := ["hasVerifier"], provenance := "example"
+        traitsComplete := true }
+    let summary := (interpret coreTraitRegistry coreInterfaceRegistry raw).2
+    summary.traitVerdict ⟨"ods", "IsolatedFromAbove"⟩ = .accept ∧
+      summary.traitVerdict ⟨"ods", "Terminator"⟩ = .reject := by
+  simp only [interpret, compileTraits, compileTrait,
+    compileTrait.compileContract, TraitRegistry.lookup,
+    InterfaceRegistry.lookup, coreTraitRegistry, coreInterfaceRegistry,
+    List.foldl, TraitCompilation.append, TraitCompilation.empty,
+    TraitCompilation.summary, absenceClaims, traitChannelsClosed,
+    traitClosed, obligationTraitNames, MechanismSummary.traitVerdict,
+    Verdict.consensus]
+  decide
+
 #print axioms declarationContextOf_mem
 #print axioms absenceClaims_mem
-#print axioms absenceClaims_of_reasons
+#print axioms absenceClaims_of_incomplete
 
 end Essence

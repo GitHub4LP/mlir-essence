@@ -70,19 +70,79 @@ Known ingestion boundaries, recorded rather than worked around silently:
 - Pass-declaration `.td` files do not resolve in the sparse checkout and
   remain `fallback`; pass management scope is `decision-needed` in
   `spec/SCOPE.md`, so this is a recorded unknown, not a silent exclusion.
-- `exact` requires registered native-trait contracts and no hooks, extra
-  class code, custom assembly, or anonymous trait/constraint leaves;
-  most declarations are therefore `opaque-boundary` until those contracts
-  are registered. That is the standard working, not a defect to relax.
+- A declaration file may include a build-generated `.td` file absent
+  from the source tree (the linalg named structured operations are
+  generated from YAML). Ingestion and interpretation parse the
+  handwritten declarations through an empty overlay stub for the
+  missing generated include (`tools/tdparse.py`). The YAML source
+  itself compiles to declaration data (`tools/linalg_yaml.py`)
+  through the generator's fixed ODS template, entering the same
+  schema set and reconciliation; indexing maps, iterator types,
+  scalar assignments, and per-argument shape and index-attribute
+  maps are structured-op semantics the slot schema does not
+  capture, compiled into kernel declaration data and carried into
+  the declaration through exchange serialization, dissolving the
+  uncaptured-semantics declaration-axis reason. The template's
+  `extraClassDeclaration` defines `getDpsInitsMutable` returning
+  the outputs slot's mutable range exactly; that designated slot
+  is captured as destination-style evidence, while the hook body
+  remains a body-axis reason and the slot name alone would supply
+  nothing. An
+  index-attribute argument's generated slot
+  (`DefaultValuedOptionalAttr<RankedI64ElementsAttr<[size]>,
+  "{defaults}">`, inherent storage) is captured in the schema with
+  its predicate tree, whose leaves compile to structured dense
+  element-type and shape checks; the default text, hook bodies,
+  and interface bodies are body-axis reasons. The generated trait list is captured
+  completely — base traits with dependent traits, the template's
+  segment trait, and the YAML `implements` interfaces — so
+  `traitsComplete` holds and region kind carries the same SSACFG
+  declaration evidence as handwritten declarations; an
+  `implements` name outside the known interface table leaves the
+  list incomplete and the kind unknown. Every entry point that
+  supplies a declaration context merges the generated declarations
+  through one helper (`tools/linalg_yaml.py`), so a named instance
+  is not supplied in one tool and missing in another. At instance
+  level the declared segment sizes determine the variadic bindings
+  in conformance and in constraint satisfaction, so a scalar input
+  beside a shaped output is decided by its declared run rather than
+  split by every feasible rebinding; arguments sharing a declared
+  type variable must carry the same type (a scalar its own, a tensor
+  its element type); and the `linalg.memoized_indexing_maps` cache is
+  checked against the maps derived from the declaration under the
+  instance's index attributes (`Essence.Linalg`); a cache that
+  disagrees rejects, and an undecidable derivation stays unknown.
+  Handwritten structured operations carry `indexing_maps` without
+  an `iterator_types` attribute; iterator kinds are derived
+  interface behavior, so their absence is present semantics with
+  the iterator count fixed by the map domain, never malformed and
+  never guessed kinds.
+  A missing include that is
+  not recognizably generated is not stubbed. Umbrella files that
+  only include other declaration files are excluded by name and
+  their includes interpreted directly, so declarations are not
+  duplicated.
+- Unqualified `exact` requires both exactness axes: declaration-exact
+  (faithful capture; hook and interface existence recorded as axiomatic
+  inputs) and body-modeled (registered native-trait/interface contracts
+  and no unmodeled hook, extra class code, custom assembly directive,
+  or C++ predicate body). A declarative assembly format is captured
+  declaration text and records no body reason; only a `custom<...>`
+  directive names a C++ parser/printer body. A declaration can be declaration-exact while its
+  body is unmodeled, and the derived classification stays
+  `opaque-boundary` until both axes are at their top. That is the
+  standard working, not a defect to relax.
 
 ## Declaration-to-schema interpretation
 
 `tools/interpret.py` compiles op declarations to the raw data consumed by
 `Essence.Interpret.interpret`: slot arities and predicate combinators are
-exact structure; C++ predicate leaves, `SubstLeaves`/`Concat` rewrites,
-anonymous constraints, native traits, hooks, unclassified attribute
-storage, attribute defaults, and unregistered region kinds each record
-a named downgrade reason. The kernel interpretation is the semantic authority; the tool
+exact structure; C++ predicate leaves, uncaptured `SubstLeaves`/`Concat`
+rewrites, native traits, hooks, unclassified attribute storage,
+attribute defaults, and region kinds without declaration evidence each
+record a named downgrade reason. A captured rewrite compiles the
+rewritten leaf on its own body, and an anonymous constraint's generated
+name is not identity — the slot name and predicate structure are. The kernel interpretation is the semantic authority; the tool
 mirrors its reason rules for audit, and divergence is a tool bug.
 
 Known boundaries, recorded rather than worked around silently:
@@ -106,11 +166,14 @@ Known boundaries, recorded rather than worked around silently:
   schema rather than collapsed to required. A default is an
   unvalidated C++ expression in ODS; it is recorded verbatim and
   downgrades classification until compiled. Discardable attributes are
-  undeclared and are not schema slots. Region slots downgrade until a registered
-  trait contract supplies region kind; `HasOnlyGraphRegion` does, for
-  graph regions. No contract supplies SSACFG by absence: an operation
-  may implement `RegionKindInterface` in C++ without declaring it, so
-  absence of the trait is not evidence of kind.
+  undeclared and are not schema slots. Region kind comes from
+  declaration evidence: `HasOnlyGraphRegion` determines graph, and a
+  complete trait list captured over closed channels claiming no
+  `RegionKindInterface` determines SSACFG by the upstream registered-op
+  rule (`RegionKindInterface.h`), recorded as an absence claim.
+  Incomplete or unclassified trait capture, or a claimed interface
+  whose `getRegionKind` body is unmodeled, leaves the kind unknown;
+  external attachment is an environment fact, not declaration data.
 - Region and successor constraints compile through the same predicate
   path as operand, result, and attribute constraints, and their compiled
   formulas are schema fields. A sized-region predicate
@@ -151,9 +214,35 @@ Known boundaries, recorded rather than worked around silently:
   evaluates the operator, so a scalar element rejects the rank and
   shape forms. There is no native same-operands-and-result rank
   trait upstream to register; rank agreement exists only in these
-  predicate-trait forms. `AllTypeIDsMatch` is not recognized:
+  predicate-trait forms. The operand-position form
+  `TCopVTEtIsSameAs<i, j>` compiles by exact reconstruction of its
+  whole `And` tree — count guard, both shaped-type conjuncts, and
+  the element-type equality leaf — into a claim identity carrying
+  the indices, enforced over those operands' carried types; a
+  missing position or a known scalar rejects, undecided shapedness
+  stays unknown. `AllTypeIDsMatch` is not recognized:
   distinct carried constructors do not decide type-ID distinctness
   in the kernel, so it stays an opaque leaf.
+- Compilable `CPred` leaf families compile to structured term
+  predicates (`Essence.TermPred`, recognized by
+  `Essence.parseTermPred` exact text reconstruction): concrete
+  class membership (`::llvm::isa<...>` over registered builtin and
+  dialect classes), integer-kind queries, the shaped-element
+  lambda of `ShapedContainerType`, array-element quantification of
+  `ArrayAttrOf`, complex/type-attribute/integer-attribute
+  projections, rank and static-shape queries, and leaf-text
+  negation. Denotation is three-valued over the bound term: a
+  concrete class is decided by constructor identity, abstract
+  shaped membership and encoding-opaque attribute classes are
+  `unknown` where the exchange encoding does not carry the
+  structure, and an undefined projection (element of a scalar,
+  rank of an unranked type) is `unknown`, never a manufactured
+  rejection, because upstream guards it with a container predicate
+  under short-circuit conjunction. Interface-class membership
+  (`isa` of a `*Interface` class) is registration, not identity,
+  and stays an opaque leaf, as does every unrecognized family.
+  `SubstLeaves` inside `Concat` rewrites the leaf before the
+  concat wraps it, so concat text itself is not substituted.
 - Trait classification follows the official trait classes: predicate
   traits compile their predicate, trait lists recurse memberwise, and
   native, parameterized, and generator-internal traits downgrade unless
@@ -236,6 +325,41 @@ assignments whose owner is a base class or an unresolved record
 with no assignment on the operation itself, and any assignment whose
 bit is missing from resolved evidence, which fails the run.
 Interpreted and ingested hook evidence must agree per identity.
+Body-reason obligation scope is recorded per reason
+(`Essence.bodyReasonBlocksWf`, mirrored in the tools): folder,
+canonicalizer, and custom assembly bodies are not WF obligations
+and do not block WF acceptance, while verifier and region
+verifier bodies do. The audited non-WF scope extends past hooks
+by enumerated name: attribute defaults, recursive effect and
+speculatability summaries, and analysis or transformation
+interfaces whose pinned definitions declare no `verify` body and
+whose trait classes define no `verifyTrait`. Marker and
+semantic-promise native traits are not non-WF scope entries:
+each is a registered contract recording no downgrade reason,
+with any verifier obligation enforced by well-formedness (the
+scope traits' compile-time region assertion included), or it
+keeps blocking by name. Interfaces with a
+declared or C++ verifier, C++ predicate leaves, and structural
+parameterized traits keep blocking. `SymbolOpInterface`
+instance-conditional membership is enumerated non-WF scope: the
+condition is name-attribute presence in the pinned declaration and
+the verifier body is modeled (`Essence.symbolCheckingVerdict`), so
+conditional membership alone is not a WF obligation, while
+capability hooks stay unknown on the body axis. Any other
+conditional membership keeps blocking. `extraClassDeclaration` /
+`extraClassDefinition` text is captured and audited
+(`Essence.extraClassAuditReason`, mirrored in the tools): text
+declaring or defining no WF-relevant member — no `verify`-prefixed
+name and none of the listed interface methods WF judgments
+consume — is a non-WF body unknown, while a WF-relevant member,
+an unauditable construct (preprocessor directive, `typedef`,
+`template`, `friend`, `operator`, macro-like identifier), or
+uncaptured text blocks WF acceptance by name. The audit is
+syntactic and conservative: comments and string literals are
+stripped before auditing, character literals are not, and a
+`using` declaration does not block because it brings no member
+into scope that the audit does not see named. Non-WF body
+unknowns still block unqualified `exact`.
 
 The oracle binary is the `mlir-python-bindings` wheel, so oracle
 agreement is evidence about mechanism behavior at the wheel snapshot,
@@ -265,33 +389,42 @@ assembled by `Essence.declarationContextOf` from the interpreted
 declarations over the pinned tree, with an undecided oracle.
 Declarations supply schema structure, attribute-channel separation,
 and region kinds. A missing declaration (an unregistered operation,
-or a declaration whose file aborts standalone) and a non-`exact`
-declaration are named unknowns that block acceptance; conflicting
+or a declaration whose file aborts standalone), a declaration-axis
+inexact declaration, and an unmodeled body are separate named unknowns
+that block unqualified acceptance; the declaration-scoped verdict
+drops only the body-axis unknown and never counts as upstream
+agreement. Conflicting
 duplicate declarations are excluded and named rather than chosen
 between, while duplicates differing only in provenance are one
 declaration. Judging a wheel-imported graph against pinned
 declarations is well-defined — acceptance would mean conformance to
 the pinned declarations — and the report states both snapshots.
-Exact interpretation over closed trait channels also records
-obligation-trait absence, since the ODS trait list is exhaustive for
-the operation definition; an opaque declaration records no absence.
+Ingestion captures dependent traits (`dependentTraits`) recursively
+with each trait, and records whether the trait list was captured
+completely with every trait classified. Only then does interpretation
+record obligation-trait absence: trait presence is fixed by the
+generated operation definition, so hooks and external interface
+registration do not supply trait markings, and body-axis reasons do
+not block absence. Incomplete capture or an unclassified trait
+records no absence.
 The recorded verdict is the expected computed verdict, and a mismatch
 fails the run. Exchange unknowns are named in the kernel and reported
 by name. Type and attribute texts parse into structured
 terms under a deliberately partial grammar (`Essence.Exchange.parseType`
-/ `parseAttrValue`); text outside it — affine objects, dense
-elements, dictionaries, locations, uncovered dialect parameter
-forms — keeps its structure unknown under text identity. The
+/ `parseAttrValue`) covering affine maps and sets, dense elements,
+and dictionary attributes as structured terms; text outside it —
+locations, uncovered dialect parameter forms — keeps its structure
+unknown under text identity. The
 property channel is separated from the binding's merged attribute
 dictionary through the generic form's `<{...}>` segment, and the
 declaration separates the remaining inherent and discardable storage
 by declared name; without a declaration, or for a name declared in
 both channels, the channel stays unknown. Region kind is supplied
 only by declaration evidence: the declaration's region slots carry
-the kind the `HasOnlyGraphRegion` trait contract determined at
-interpretation, and absence of such evidence determines nothing,
-since `RegionKindInterface` may be implemented in C++ without an ODS
-declaration; recorded and declared kinds that disagree are unknown.
+the kind interpretation determined — graph by trait, SSACFG by a
+complete closed trait list claiming no `RegionKindInterface` — and
+absence of such evidence determines nothing; recorded and declared
+kinds that disagree are unknown.
 Successor operand pairing is segmented in the kernel from the
 declaration, in both importers: a registered successor-operand
 contract states which declared operand slots forward to which
@@ -374,3 +507,28 @@ constructor carrying it is a separate `AttrDef` entry.
 `tools/breadth.py` reconciles interpreted term and enum identities
 against the ingestion ledger's resolved identities as computed set
 differences, reported in the run output.
+
+Conversion declarations are ingested by `tools/conversion.py` from
+conversion headers at the pinned snapshot and reconciled against the
+mechanism ledger; rule bodies, legality callbacks, and type-converter
+chains remain unmodeled on the body axis. `tools/essence.py` is the
+end-to-end entry: generic-form input, kernel-computed verdict output.
+
+Placement traits (`HasParent` / `HasAncestor`, `OpBase.td`) name
+parent operations by generated C++ class name; ingestion captures
+each declaration's class name alongside its identity, and
+well-formedness resolves placement against captured names only.
+`ReturnLike` (`ControlFlowInterfaces.td`) is a trait list whose
+anonymous native member carries the list name as identity.
+`DLTIQueryOpInterface` (`DLTIOpInterfaces.td`) declares no verifier;
+its default query/update implementations over the inherent `dlti`
+attribute are scoped environment data, not a well-formedness
+obligation. The inherent attribute's constraint, `DLTIQueryAttr`
+(`DataLayoutInterfaces.td`), is an `isa<DLTIQueryInterface>` leaf
+compiled as a definite-instance fragment: the DLTI spec and map
+attributes accept, every other attribute is unknown because
+registration may supply further implementers. Placement traits name
+parents by generated C++ class; ingestion captures the qualified
+generated class name and qualifies placement classes against the
+owning operation's namespace, since the TableGen def name is not
+the generated class name.

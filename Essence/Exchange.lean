@@ -31,16 +31,20 @@ guessed:
   discardable — while without a declaration, or where a name is
   declared in both channels, the channel stays unknown;
 - a region kind is unknown unless declaration evidence supplies it:
-  the declaration's region slots carry the kind a registered trait
-  contract determined at interpretation (such as `HasOnlyGraphRegion`),
-  or the importer recorded such evidence. Absence of evidence
-  determines nothing, since an operation may implement
-  `RegionKindInterface` in C++ without declaring it; recorded and
-  declared kinds that disagree are unknown, never silently aligned;
-- an operation with no declaration in the context, or whose
-  declaration is not `exact`, is a named declaration-boundary unknown:
-  its schema structure still judges conformance, but acceptance would
-  borrow the opaque declaration boundary;
+  the declaration's region slots carry the kind interpretation
+  determined from evidence — a graph trait, or a complete closed
+  trait list claiming no `RegionKindInterface`, which upstream
+  treats as SSACFG for a registered operation
+  (`RegionKindInterface.h`) — or the importer recorded such
+  evidence. Without that evidence the kind determines nothing;
+  recorded and declared kinds that disagree are unknown, never
+  silently aligned;
+- an operation with no declaration in the context is a named
+  declaration-boundary unknown; a declaration that is inexact on the
+  declaration axis and a declaration whose body is unmodeled are
+  separate named unknowns (`declarationInexact`, `bodyNotModeled`):
+  schema structure still judges conformance, but unqualified
+  acceptance would borrow whichever axis failed;
 - successor operand pairing is segmented in the kernel from the
   declaration: a registered successor-operand contract states which
   declared operand slots forward to which successor slots, and the
@@ -71,9 +75,24 @@ kind-dependent component of the graph judgment (dominance, kind
 agreement, graph-region shape) yields `unknown`, never `reject`,
 under an unknown kind, so a rejection is carried by a
 kind-independent component and resolving the kind cannot withdraw
-it. Acceptance requires no unknown at all, so a missing or
-non-`exact` declaration and an unknown region kind each block it by
-name.
+it. WF acceptance requires no accept-blocking unknown: a missing or
+inexact declaration, an unmodeled WF-obligation body, and an unknown
+region kind each block it by name. A body unmodeled only by non-WF
+hooks — folder, canonicalizer, custom assembly format, which
+upstream verification never invokes — is reported beside acceptance
+and still blocks unqualified `exact`, a different claim
+(`Essence.bodyReasonBlocksWf`). Uncaptured `extraClassDeclaration`
+and `extraClassDefinition` text remains WF-blocking, since arbitrary
+C++ copied into the generated class and source can declare or
+define WF-relevant methods; captured text is audited
+(`Essence.extraClassAuditReason`), and text declaring or defining
+no WF-relevant member is likewise reported beside acceptance,
+while a WF-relevant member or unauditable construct blocks by
+name. `declarationVerdict` is the scoped judgment:
+it requires declaration-axis exactness and the graph and symbol
+judgments, and reports body unknowns without letting them block —
+its acceptance is conformance to the captured declarations, never
+upstream well-formedness, and it does not borrow a body it names.
 
 Symbol resolution and callable signature agreement are composed into
 the exchange verdict as an environment judgment over the elaborated
@@ -107,7 +126,9 @@ inductive Unknown where
   | successorPairing (op : String)
   | malformedName (name : String)
   | declarationMissing (op : String)
-  | declarationNotExact (op : String)
+  | declarationInexact (op : String)
+  | bodyNotModeled (op : String)
+  | nonWfBodyNotModeled (op : String)
 deriving DecidableEq, Repr
 
 /-- Whether an unknown is a declaration-boundary unknown rather than
@@ -117,18 +138,33 @@ declaration boundary, but nothing rejects or accepts beside an
 incomplete elaboration. -/
 def Unknown.isDeclarationBoundary : Unknown → Bool
   | .declarationMissing _ => true
-  | .declarationNotExact _ => true
+  | .declarationInexact _ => true
+  | .bodyNotModeled _ => true
+  | .nonWfBodyNotModeled _ => true
   | _ => false
 
 /-- Whether an unknown blocks a definite graph rejection. Unknowns
 that could change what the elaborated graph is block it; a
 declaration boundary and an unknown region kind do not, for the
-reasons stated in the module documentation. Every unknown blocks
-acceptance regardless. -/
+reasons stated in the module documentation. Acceptance is blocked
+by every unknown except a non-WF body unknown
+(`Unknown.blocksAccept`). -/
 def Unknown.blocksDefiniteReject : Unknown → Bool
   | .declarationMissing _ => false
-  | .declarationNotExact _ => false
+  | .declarationInexact _ => false
+  | .bodyNotModeled _ => false
+  | .nonWfBodyNotModeled _ => false
   | .regionKind _ => false
+  | _ => true
+
+/-- Whether an unknown blocks WF acceptance. A body unmodeled only
+by non-WF hooks — folder, canonicalizer, custom assembly format —
+is reported and blocks unqualified `exact`, but upstream
+verification never invokes those bodies, so it does not block a WF
+acceptance (`Essence.bodyReasonBlocksWf`). Every other unknown
+blocks acceptance. -/
+def Unknown.blocksAccept : Unknown → Bool
+  | .nonWfBodyNotModeled _ => false
   | _ => true
 
 mutual
@@ -278,6 +314,179 @@ def dynamicDim : Term := .ctor .type ⟨"builtin", "dynamic"⟩ []
 /-- Unranked marker in a shaped type. -/
 def unrankedDim : Term := .ctor .type ⟨"builtin", "unranked"⟩ []
 
+/-- Scalable dimension `[n]` in a vector type: a known size times
+the runtime scalable factor. Only vector types carry scalable
+dimensions upstream; the marker anywhere else is outside the
+grammar. -/
+def scalableDim (n : Int) : Term :=
+  .ctor .type ⟨"builtin", "scalable"⟩ [.int n]
+
+/-- Index of the matching close bracket for an opening bracket at
+the head, respecting string literals. -/
+def matchingClose (s : String) : Option Nat :=
+  go s.toList 0 false 0
+where
+  go : List Char → Nat → Bool → Nat → Option Nat
+    | [], _, _, _ => none
+    | '\\' :: _ :: rest, depth, true, i => go rest depth true (i + 2)
+    | '"' :: rest, depth, inStr, i => go rest depth (!inStr) (i + 1)
+    | '-' :: '>' :: rest, depth, false, i =>
+        go rest depth false (i + 2)
+    | '>' :: '=' :: rest, depth, false, i =>
+        go rest depth false (i + 2)
+    | '<' :: '=' :: rest, depth, false, i =>
+        go rest depth false (i + 2)
+    | c :: rest, depth, false, i =>
+        if c = '<' || c = '(' || c = '[' || c = '{' then
+          go rest (depth + 1) false (i + 1)
+        else if c = '>' || c = ')' || c = ']' || c = '}' then
+          if depth = 1 then some i else go rest (depth - 1) false (i + 1)
+        else go rest depth false (i + 1)
+    | _ :: rest, depth, true, i => go rest depth true (i + 1)
+
+/-- Split `head<...>` plus trailing text, when the head matches. -/
+def angleSplit (name : String) (s : String) :
+    Option (String × String) :=
+  let pfx := name ++ "<"
+  if startsWithS s pfx then
+    match matchingClose (dropS s (name.length)) with
+    | some i =>
+        some (String.mk ((dropS s pfx.length).toList.take (i - 1)),
+          dropS s (name.length + i + 1))
+    | none => none
+  else none
+
+/-- Affine dimension/symbol reference or integer constant. -/
+def affineAtom (s : String) : Option Term :=
+  let s := trimS s
+  if (startsWithS s "d" || startsWithS s "s") &&
+      isNatText (dropS s 1) then
+    (dropS s 1).toNat?.map (fun n =>
+      .ctor .affine ⟨"builtin", if startsWithS s "d" then "dim"
+        else "sym"⟩ [.int n])
+  else intText s |>.map Term.int
+
+/-- Last top-level occurrence of a binary operator spelling. -/
+def lastTopOp (ops : List String) (s : String) :
+    Option (String × String × String) :=
+  go s.toList 0 0 none
+where
+  go : List Char → Nat → Nat →
+      Option (String × String × String) →
+      Option (String × String × String)
+    | [], _, _, acc => acc
+    | c :: rest, depth, i, acc =>
+        let depth' := if c = '(' || c = '[' then depth + 1
+          else if c = ')' || c = ']' then depth - 1 else depth
+        let hit := if depth = 0 && i > 0 then
+          ops.find? (fun op =>
+            startsWithS (String.mk (c :: rest)) op) else none
+        match hit with
+        | some op =>
+            go rest depth' (i + 1)
+              (some (String.mk (s.toList.take i), op,
+                dropS s (i + op.length)))
+        | none => go rest depth' (i + 1) acc
+
+/-- Parse an affine expression: dimension/symbol references, integer
+constants, and `+ - * floordiv ceildiv mod` with MLIR precedence.
+Anything else is `none`, never approximated. -/
+def parseAffineExpr : Nat → String → Option Term
+  | 0, _ => none
+  | fuel + 1, s =>
+      let s := trimS s
+      if startsWithS s "(" && endsWithS s ")" &&
+          matchingClose s = some (s.length - 1) then
+        parseAffineExpr fuel (dropRightS (dropS s 1) 1)
+      else match lastTopOp ["+", "-"] s with
+        | some (l, op, r) =>
+            match parseAffineExpr fuel l, parseAffineExpr fuel r with
+            | some lt, some rt =>
+                some (.ctor .affine
+                  ⟨"builtin", if op = "+" then "add" else "sub"⟩
+                  [lt, rt])
+            | _, _ => none
+        | none =>
+            match lastTopOp [" floordiv ", " ceildiv ", " mod ", "*"] s with
+            | some (l, op, r) =>
+                match parseAffineExpr fuel l,
+                    parseAffineExpr fuel r with
+                | some lt, some rt =>
+                    some (.ctor .affine
+                      ⟨"builtin", trimS op⟩ [lt, rt])
+                | _, _ => none
+            | none => affineAtom s
+
+/-- Dimension/symbol binder list `(d0, d1)[s0]`: counts only; the
+names are positional in MLIR affine syntax. -/
+def affineBinders (s : String) : Option (Nat × Nat × String) :=
+  let s := trimS s
+  if startsWithS s "(" then
+    match matchingClose s with
+    | some i =>
+        let dimInner := String.mk ((dropS s 1).toList.take (i - 1))
+        let dimCount := if (trimS dimInner).isEmpty then 0
+          else (splitTop ',' dimInner).length
+        let rest := trimS (dropS s (i + 1))
+        if startsWithS rest "[" then
+          match matchingClose rest with
+          | some j =>
+              let symInner :=
+                String.mk ((dropS rest 1).toList.take (j - 1))
+              let symCount := if (trimS symInner).isEmpty then 0
+                else (splitTop ',' symInner).length
+              some (dimCount, symCount, trimS (dropS rest (j + 1)))
+          | none => none
+        else some (dimCount, 0, rest)
+    | none => none
+  else none
+
+/-- Parse `affine_map<...>` / `affine_set<...>` bodies. Map results
+and set constraints are structured affine terms; an unparseable
+result or constraint makes the whole object unparsed. -/
+def parseAffineObject (kind inner : String) : Option Term :=
+  match affineBinders inner with
+  | none => none
+  | some (dims, syms, rest) =>
+      let fuel := inner.length + 1
+      if kind = "affine_map" then
+        if startsWithS rest "->" then
+          let results := trimS (dropS rest 2)
+          if startsWithS results "(" && endsWithS results ")" then
+            let rinner := dropRightS (dropS results 1) 1
+            let texts := if (trimS rinner).isEmpty then []
+              else splitTop ',' rinner
+            match texts.mapM (parseAffineExpr fuel) with
+            | some terms =>
+                some (.ctor .affine ⟨"builtin", "affineMap"⟩
+                  (.int dims :: .int syms :: terms))
+            | none => none
+          else none
+        else none
+      else if startsWithS rest ":" then
+        let cons := trimS (dropS rest 1)
+        if startsWithS cons "(" && endsWithS cons ")" then
+          let cinner := dropRightS (dropS cons 1) 1
+          let texts := if (trimS cinner).isEmpty then []
+            else splitTop ',' cinner
+          match texts.mapM (fun t =>
+              match lastTopOp [">=", "==", "<=", ">", "<"] (trimS t) with
+              | some (l, op, r) =>
+                  match parseAffineExpr fuel l,
+                      parseAffineExpr fuel r with
+                  | some lt, some rt =>
+                      some (.ctor .affine ⟨"builtin", "constraint"⟩
+                        [.str op, lt, rt])
+                  | _, _ => none
+              | none => none) with
+          | some terms =>
+              some (.ctor .affine ⟨"builtin", "affineSet"⟩
+                (.int dims :: .int syms :: terms))
+          | none => none
+        else none
+      else none
+
+
 mutual
 
 /-- Parse a type text into a structured term, or `none` when the
@@ -367,6 +576,11 @@ def parseTypeFuel : Nat → String → Option Term
                         let d := (trimS d)
                         if d = "?" then some dynamicDim
                         else if d = "*" then some unrankedDim
+                        else if name = "vector" &&
+                            startsWithS d "[" && endsWithS d "]" then
+                          (intText (trimS
+                            (dropRightS (dropS d 1) 1))).map
+                            scalableDim
                         else (intText d).map Term.int)
                     match dims, parseTypeFuel fuel elemText,
                         extra.mapM (parseParamFuel fuel) with
@@ -410,7 +624,78 @@ def parseAttrFuel : Nat → String → Option Term
   | 0, _ => none
   | fuel + 1, s =>
       let s := trimS s
-      if startsWithS s "array<i32:" && endsWithS s ">" then
+      if startsWithS s "affine_map<" || startsWithS s "affine_set<" then
+        let kind := if startsWithS s "affine_map<" then "affine_map"
+          else "affine_set"
+        match angleSplit kind s with
+        | some (inner, rest) =>
+            if (trimS rest).isEmpty then parseAffineObject kind inner
+            else none
+        | none => none
+      else if startsWithS s "dense<" then
+        match angleSplit "dense" s with
+        | some (inner, rest) =>
+            let rest := trimS rest
+            let elemFuel := fuel
+            let rec denseElem : Nat → String → Option Term
+              | 0, _ => none
+              | f + 1, t =>
+                  let t := trimS t
+                  if startsWithS t "[" && endsWithS t "]" then
+                    let einner := dropRightS (dropS t 1) 1
+                    let elems := if (trimS einner).isEmpty then []
+                      else splitTop ',' einner
+                    match elems.mapM (denseElem f) with
+                    | some terms =>
+                        some (.ctor .attr ⟨"builtin", "denseArray"⟩
+                          terms)
+                    | none => none
+                  else if isNumericText t || t = "true" ||
+                      t = "false" then
+                    parseAttrFuel f t
+                  else none
+            match denseElem elemFuel inner with
+            | none => none
+            | some value =>
+                if rest.isEmpty then
+                  some (.ctor .attr ⟨"builtin", "dense"⟩ [value])
+                else if startsWithS rest ":" then
+                  match parseTypeFuel fuel (trimS (dropS rest 1)) with
+                  | some ty =>
+                      some (.ctor .attr ⟨"builtin", "dense"⟩
+                        [value, ty])
+                  | none => none
+                else none
+        | none => none
+      else if startsWithS s "{" && endsWithS s "}" then
+        -- Dictionary attribute: named entries, a bare name is a
+        -- unit-valued entry. Duplicate names are preserved as
+        -- recorded; uniqueness is a declaration judgment.
+        let inner := dropRightS (dropS s 1) 1
+        let entries := if (trimS inner).isEmpty then []
+          else splitTop ',' inner
+        match entries.mapM (fun e =>
+            match splitTop '=' (trimS e) with
+            | [name] =>
+                let (n, r) := takeIdent (trimS name)
+                if !n.isEmpty && r.isEmpty then
+                  some (.ctor .attr ⟨"builtin", "dictEntry"⟩
+                    [.str n, .ctor .attr ⟨"builtin", "unit"⟩ []])
+                else none
+            | [name, value] =>
+                let (n, r) := takeIdent (trimS name)
+                if !n.isEmpty && r.isEmpty then
+                  match parseAttrFuel fuel value with
+                  | some v =>
+                      some (.ctor .attr ⟨"builtin", "dictEntry"⟩
+                        [.str n, v])
+                  | none => none
+                else none
+            | _ => none) with
+        | some terms =>
+            some (.ctor .attr ⟨"builtin", "dictionary"⟩ terms)
+        | none => none
+      else if startsWithS s "array<i32:" && endsWithS s ">" then
         -- Dense i32 array, the segment-size attribute encoding
         -- (`operandSegmentSizes`, `OpBase.td`). Only the i32 form
         -- decodes; other element types stay unparsed.
@@ -504,8 +789,9 @@ def elaborateAttrValue (op name text : String) :
   | none => (attrTerm text, [Unknown.attributeStructure op name text])
 
 /-- Declaration-boundary unknowns for one operation identity in a
-context: missing and non-`exact` declarations are named, never
-silently treated as exact or absent. -/
+context: missing declarations, declaration-axis inexactness, and
+unmodeled bodies are named separately, never silently treated as
+exact or absent, and neither axis substitutes for the other. -/
 def declarationUnknowns (ctx : DeclarationContext) (name : String)
     (id : Option CtorId) : List Unknown :=
   match id with
@@ -514,8 +800,12 @@ def declarationUnknowns (ctx : DeclarationContext) (name : String)
       match ctx.environment.lookup id with
       | none => [Unknown.declarationMissing name]
       | some d =>
-          if d.importClass = .exact then []
-          else [Unknown.declarationNotExact name]
+          (if d.exactness.declaration = .exact then []
+           else [Unknown.declarationInexact name]) ++
+          (if d.exactness.body = .modeled then []
+           else if d.exactness.bodyBlocksWf then
+             [Unknown.bodyNotModeled name]
+           else [Unknown.nonWfBodyNotModeled name])
 
 /-- Region kinds a declaration supplies for an instance's regions, in
 instance order. Declared slots align positionally when counts agree;
@@ -1123,9 +1413,9 @@ not block it (declaration boundaries, unknown region kinds); any
 other unknown is `unknown`; acceptance requires no unknown at all.
 The container's `NoTerminator` verdict is stated by the caller, not
 assumed. -/
-def verdict (ctx : DeclarationContext) (oracle : Oracle) (fuel : Nat)
-    (noTerminator : Verdict) (raw : RawRegion) : Verdict :=
-  let (g, unknowns) := elaborateGraph ctx raw
+def verdictWithUnknowns (ctx : DeclarationContext) (oracle : Oracle)
+    (fuel : Nat) (noTerminator : Verdict) (g : Graph)
+    (unknowns : List Unknown) : Verdict :=
   let blockingUnknowns :=
     unknowns.filter Unknown.blocksDefiniteReject
   if castResidueVerdict (regionOps g.body) = .reject then .reject
@@ -1135,36 +1425,145 @@ def verdict (ctx : DeclarationContext) (oracle : Oracle) (fuel : Nat)
       (WellFormed.graphVerdict ctx oracle fuel noTerminator g =
         .reject || symbolVerdict ctx g = .reject)
   then .reject
-  else if unknowns ≠ [] then .unknown
+  else if unknowns.any Unknown.blocksAccept then .unknown
   else Verdict.and
     (WellFormed.graphVerdict ctx oracle fuel noTerminator g)
     (symbolVerdict ctx g)
 
-/-- Any unknown — elaboration or declaration-boundary — blocks
-acceptance, whatever the graph judgment would say. -/
+def verdict (ctx : DeclarationContext) (oracle : Oracle) (fuel : Nat)
+    (noTerminator : Verdict) (raw : RawRegion) : Verdict :=
+  let (g, unknowns) := elaborateGraph ctx raw
+  verdictWithUnknowns ctx oracle fuel noTerminator g unknowns
+
+/-- Whether an unknown is a body-axis unknown: the declaration was
+captured, the body behind it is not modeled. -/
+def Unknown.isBodyNotModeled : Unknown → Bool
+  | .bodyNotModeled _ => true
+  | .nonWfBodyNotModeled _ => true
+  | _ => false
+
+/-- Declaration-scoped exchange verdict: conformance to the captured
+declarations under the graph and symbol judgments. Body-axis unknowns
+are reported by elaboration and do not block this scoped acceptance;
+every other unknown does, and the graph judgment itself is unchanged,
+so an opaque constraint leaf or an unrecorded trait still blocks it
+through the graph judgment. Acceptance here never claims upstream
+well-formedness. -/
+def declarationVerdict (ctx : DeclarationContext) (oracle : Oracle)
+    (fuel : Nat) (noTerminator : Verdict) (raw : RawRegion) : Verdict :=
+  let (g, unknowns) := elaborateGraph ctx raw
+  verdictWithUnknowns ctx oracle fuel noTerminator g
+    (unknowns.filter (fun u => !u.isBodyNotModeled))
+
+/-- Acceptance of the verdict-with-unknowns decomposes: no
+accept-blocking unknown, and accepting graph and symbol
+judgments. -/
+theorem verdictWithUnknowns_accept {ctx : DeclarationContext}
+    {oracle : Oracle} {fuel : Nat} {noTerminator : Verdict}
+    {g : Graph} {unknowns : List Unknown}
+    (h : verdictWithUnknowns ctx oracle fuel noTerminator g
+      unknowns = .accept) :
+    unknowns.any Unknown.blocksAccept = false ∧
+    WellFormed.graphVerdict ctx oracle fuel noTerminator g =
+      .accept ∧
+    symbolVerdict ctx g = .accept := by
+  unfold verdictWithUnknowns at h
+  split_ifs at h <;> simp_all [List.any_eq_true] <;>
+    by_cases hc : (∀ a ∈ unknowns, a.blocksDefiniteReject = false) ∧
+      (WellFormed.graphVerdict ctx oracle fuel noTerminator g =
+        .reject ∨ symbolVerdict ctx g = .reject) <;>
+    simp_all [hc, Verdict.and_accept_iff]
+
+/-- Declaration-scoped acceptance decomposes: no unknown other than
+body-axis unknowns, and accepting graph and symbol judgments. -/
+theorem declarationVerdict_accept {ctx : DeclarationContext}
+    {oracle : Oracle} {fuel : Nat} {noTerminator : Verdict}
+    {raw : RawRegion}
+    (h : declarationVerdict ctx oracle fuel noTerminator raw =
+      .accept) :
+    ((elaborateGraph ctx raw).2.filter
+      (fun u => !u.isBodyNotModeled)) = [] ∧
+    WellFormed.graphVerdict ctx oracle fuel noTerminator
+      (elaborateGraph ctx raw).1 = .accept ∧
+    symbolVerdict ctx (elaborateGraph ctx raw).1 = .accept := by
+  unfold declarationVerdict at h
+  rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
+  simp only [hpair] at h ⊢
+  obtain ⟨hany, hg, hs⟩ := verdictWithUnknowns_accept h
+  refine ⟨?_, hg, hs⟩
+  rw [List.filter_eq_nil_iff]
+  intro u hu
+  by_cases hb : u.isBodyNotModeled = true
+  · simp [hb]
+  · have hmem : u ∈ unknowns.filter
+        (fun u => !u.isBodyNotModeled) :=
+      List.mem_filter.mpr ⟨hu, by simp [hb]⟩
+    rw [List.any_eq_false] at hany
+    have hba := hany u hmem
+    cases u <;> simp [Unknown.isBodyNotModeled,
+      Unknown.blocksAccept] at hb hba
+
+/-- Any accept-blocking unknown — elaboration, declaration
+boundary, or WF-obligation body — blocks acceptance, whatever the
+graph judgment would say. A non-WF body unknown alone does not. -/
 theorem verdict_ne_accept_of_unknowns {ctx : DeclarationContext}
     {oracle : Oracle} {fuel : Nat} {noTerminator : Verdict}
     {raw : RawRegion}
-    (h : (elaborateGraph ctx raw).2 ≠ []) :
+    (h : (elaborateGraph ctx raw).2.any Unknown.blocksAccept =
+      true) :
     verdict ctx oracle fuel noTerminator raw ≠ .accept := by
-  unfold verdict
+  unfold verdict verdictWithUnknowns
   rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
   simp only [hpair] at h ⊢
   split_ifs <;> simp_all
 
-/-- Acceptance requires complete elaboration, exact declarations, and
-an accepting graph judgment: exchange acceptance borrows nothing. -/
+/-- Acceptance requires complete elaboration, declarations exact
+on the declaration axis with no unmodeled WF-obligation body, and
+an accepting graph judgment. A non-WF body unknown may remain
+reported beside acceptance; it still blocks unqualified `exact`,
+which is a different claim. -/
 theorem verdict_accept {ctx : DeclarationContext} {oracle : Oracle}
     {fuel : Nat} {noTerminator : Verdict} {raw : RawRegion}
     (h : verdict ctx oracle fuel noTerminator raw = .accept) :
-    (elaborateGraph ctx raw).2 = [] ∧
+    (elaborateGraph ctx raw).2.any Unknown.blocksAccept = false ∧
     WellFormed.graphVerdict ctx oracle fuel noTerminator
       (elaborateGraph ctx raw).1 = .accept ∧
     symbolVerdict ctx (elaborateGraph ctx raw).1 = .accept := by
-  unfold verdict at h
+  unfold verdict verdictWithUnknowns at h
   rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
   simp only [hpair] at h ⊢
   split_ifs at h <;> simp_all [Verdict.and_accept_iff]
+
+/-- Unqualified acceptance implies declaration-scoped acceptance:
+the scoped judgment only drops body-axis unknowns. -/
+theorem declarationVerdict_of_verdict_accept
+    {ctx : DeclarationContext} {oracle : Oracle} {fuel : Nat}
+    {noTerminator : Verdict} {raw : RawRegion}
+    (h : verdict ctx oracle fuel noTerminator raw = .accept) :
+    declarationVerdict ctx oracle fuel noTerminator raw = .accept := by
+  obtain ⟨hunknowns, -, -⟩ := verdict_accept h
+  simp only [declarationVerdict, verdict] at h ⊢
+  rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
+  simp only [hpair] at hunknowns h ⊢
+  have hfilter : (unknowns.filter
+      (fun u => !u.isBodyNotModeled)).any Unknown.blocksAccept =
+      false := by
+    rw [List.any_eq_false] at hunknowns ⊢
+    intro u hu
+    exact hunknowns u (List.mem_of_mem_filter hu)
+  have hblocking : ((unknowns.filter
+        (fun u => !u.isBodyNotModeled)).filter
+        Unknown.blocksDefiniteReject) =
+      unknowns.filter Unknown.blocksDefiniteReject := by
+    rw [List.filter_filter]
+    apply List.filter_congr
+    intro u _
+    cases u <;> simp [Unknown.isBodyNotModeled,
+      Unknown.blocksDefiniteReject]
+  unfold verdictWithUnknowns at h ⊢
+  simp only [hblocking, hfilter, Bool.false_eq_true, if_false] at ⊢
+  simp only [hunknowns, Bool.false_eq_true, if_false] at h
+  exact h
 
 /-- A definite graph violation rejects beside unknowns that do not
 block it — declaration boundaries and unknown region kinds — while
@@ -1177,7 +1576,7 @@ theorem verdict_reject_of_graph {ctx : DeclarationContext}
     (hgraph : WellFormed.graphVerdict ctx oracle fuel noTerminator
       (elaborateGraph ctx raw).1 = .reject) :
     verdict ctx oracle fuel noTerminator raw = .reject := by
-  unfold verdict
+  unfold verdict verdictWithUnknowns
   rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
   simp only [hpair] at helab hgraph ⊢
   split_ifs <;> simp_all
@@ -1193,7 +1592,7 @@ theorem verdict_reject_of_symbol {ctx : DeclarationContext}
     (hsymbol : symbolVerdict ctx (elaborateGraph ctx raw).1 =
       .reject) :
     verdict ctx oracle fuel noTerminator raw = .reject := by
-  unfold verdict
+  unfold verdict verdictWithUnknowns
   rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
   simp only [hpair] at helab hsymbol ⊢
   split_ifs <;> simp_all
@@ -1204,7 +1603,7 @@ theorem verdict_reject_of_cast {ctx : DeclarationContext}
     (h : castResidueVerdict
       (regionOps (elaborateGraph ctx raw).1.body) = .reject) :
     verdict ctx oracle fuel noTerminator raw = .reject := by
-  unfold verdict
+  unfold verdict verdictWithUnknowns
   rcases hpair : elaborateGraph ctx raw with ⟨g, unknowns⟩
   simp only [hpair] at h ⊢
   simp [h]
@@ -1216,6 +1615,16 @@ markers are distinct term structure, not text identity. -/
       [.ctor .type ⟨"builtin", "shape"⟩ [.int 4, dynamicDim],
        .ctor .type ⟨"builtin", "f32"⟩ []])) =
     some true
+
+#guard (parseType "vector<2x[4]xf32>").map (Term.beq
+    (.ctor .type ⟨"builtin", "vector"⟩
+      [.ctor .type ⟨"builtin", "shape"⟩ [.int 2, scalableDim 4],
+       .ctor .type ⟨"builtin", "f32"⟩ []])) =
+    some true
+
+/- Scalable dimensions exist only on vector types upstream; the
+marker on a tensor stays outside the grammar. -/
+#guard (parseType "tensor<[4]xf32>").isNone = true
 
 #guard (parseType "(i32, f32) -> i1").map (Term.beq
     (.ctor .type ⟨"builtin", "function"⟩
@@ -1230,13 +1639,27 @@ markers are distinct term structure, not text identity. -/
 /- Text outside the grammar stays unparsed, hence unknown at
 elaboration, rather than approximated. -/
 #guard (parseType
-    "memref<4xf32, affine_map<(d0) -> (d0)>>").isNone = true
+    "memref<4xf32, affine_map<(d0) -> (d0)>>").isSome = true
+
+#guard (parseAttrValue
+    "affine_map<(d0, d1)[s0] -> (d0 + s0, d1 floordiv 2)>").isSome
+    = true
+
+#guard (parseAttrValue
+    "affine_set<(d0)[s0] : (d0 - s0 >= 0)>").isSome = true
+
+#guard (parseAttrValue "affine_map<(d0) -> (d0 + )>").isNone = true
+
+#guard (parseAttrValue "{alignment = 64, inbounds}").isSome = true
 
 #guard (parseAttrValue "3 : i32").map (Term.beq
     (.ctor .attr ⟨"builtin", "typedLiteral"⟩
       [.int 3, .ctor .type ⟨"builtin", "i32"⟩ []])) = some true
 
-#guard (parseAttrValue "dense<1.0> : tensor<4xf32>").isNone = true
+#guard (parseAttrValue "dense<1.0> : tensor<4xf32>").isSome = true
+
+#guard ((parseAttrValue
+    "dense<[[1, 2], [3, 4]]> : tensor<2x2xi32>").isSome) = true
 
 /-- Type text equality is preserved by the opaque encoding, and
 distinct texts stay distinct. -/
@@ -1259,10 +1682,10 @@ private def exampleContext : DeclarationContext :=
       [⟨"body", .single, ⟨"AnyRegion", .cPred "(true)"⟩⟩], [],
       [.traitList "GraphRegionNoTerminator"
         [.native "NoTerminator", .native "SingleBlock",
-         .native "HasOnlyGraphRegion"]], [], "example", []⟩,
+         .native "HasOnlyGraphRegion"]], [], "example", [], true, false, none, none, none, none, none, none⟩,
      ⟨"example", "op",
       [⟨"input", .single, ⟨"AnyType", .cPred "(true)"⟩⟩], [], [],
-      [], [], [.native "Terminator"], [], "example", []⟩]
+      [], [], [.native "Terminator"], [], "example", [], true, false, none, none, none, none, none, none⟩]
 
 private def exampleRaw (operands : List ValueId) : RawRegion :=
   ⟨none, [⟨0, [(0, "i32")],
@@ -1293,7 +1716,7 @@ private def condBrContext : DeclarationContext :=
       [], [], [],
       [⟨"trueDest", .single, ⟨"AnySuccessor", .cPred "(true)"⟩⟩,
        ⟨"falseDest", .single, ⟨"AnySuccessor", .cPred "(true)"⟩⟩],
-      [.native "AttrSizedOperandSegments"], [], "example", []⟩]
+      [.native "AttrSizedOperandSegments"], [], "example", [], true, false, none, none, none, none, none, none⟩]
 
 #guard decide
   ((condBrContext.environment.lookup ⟨"cf", "cond_br"⟩).bind
@@ -1314,7 +1737,7 @@ private def switchContext : DeclarationContext :=
         ⟨"AnySuccessor", .cPred "(true)"⟩⟩,
        ⟨"caseDestinations", .variadic,
         ⟨"AnySuccessor", .cPred "(true)"⟩⟩],
-      [.native "AttrSizedOperandSegments"], [], "example", []⟩]
+      [.native "AttrSizedOperandSegments"], [], "example", [], true, false, none, none, none, none, none, none⟩]
 
 #guard decide
   ((switchContext.environment.lookup ⟨"cf", "switch"⟩).bind
@@ -1342,7 +1765,7 @@ private def symbolContext : DeclarationContext :=
       [⟨"body", .single, ⟨"AnyRegion", .cPred "(true)"⟩⟩], [],
       [.traitList "GraphRegionNoTerminator"
         [.native "NoTerminator", .native "SingleBlock",
-         .native "HasOnlyGraphRegion"]], [], "example", []⟩,
+         .native "HasOnlyGraphRegion"]], [], "example", [], true, false, none, none, none, none, none, none⟩,
      ⟨"func", "func", [], [],
       [⟨"sym_name", .inherentProperty, some ⟨false, none⟩,
         ⟨"AnyAttr", .cPred "(true)"⟩⟩,
@@ -1351,16 +1774,16 @@ private def symbolContext : DeclarationContext :=
        ⟨"sym_visibility", .inherentProperty, some ⟨true, none⟩,
         ⟨"AnyAttr", .cPred "(true)"⟩⟩],
       [⟨"body", .single, ⟨"AnyRegion", .cPred "(true)"⟩⟩], [],
-      [], [], "example", []⟩,
+      [], [], "example", [], true, false, none, none, none, none, none, none⟩,
      ⟨"func", "call",
       [⟨"operands", .variadic, ⟨"AnyType", .cPred "(true)"⟩⟩],
       [⟨"results", .variadic, ⟨"AnyType", .cPred "(true)"⟩⟩],
       [⟨"callee", .inherentProperty, some ⟨false, none⟩,
         ⟨"AnyAttr", .cPred "(true)"⟩⟩],
-      [], [], [], [], "example", []⟩,
+      [], [], [], [], "example", [], true, false, none, none, none, none, none, none⟩,
      ⟨"func", "return",
       [⟨"operands", .variadic, ⟨"AnyType", .cPred "(true)"⟩⟩],
-      [], [], [], [], [], [], "example", []⟩]
+      [], [], [], [], [], [], "example", [], true, false, none, none, none, none, none, none⟩]
 
 private def missingCalleeRaw : RawRegion :=
   ⟨none, [⟨0, [],
@@ -1396,6 +1819,7 @@ private def signatureMismatchRaw : RawRegion :=
 #print axioms verdict_reject_of_graph
 #print axioms verdict_reject_of_symbol
 #print axioms segmentSuccessors_none_of_no_contract
+
 
 end Exchange
 

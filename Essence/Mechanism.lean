@@ -197,12 +197,21 @@ end EffectSummary
 
 /-- A per-value effect: an effect attached by an ODS argument/result
 decorator (`Arg<..., [MemRead]>`, `SideEffectInterfaceBase.td` at the
-pinned snapshot) to one declared slot. `isResult` distinguishes the
-result channel from the operand channel; `slot` is the declared slot
+pinned snapshot) to one declared slot. `channel` distinguishes operand, result, and attribute slots;
+`slot` is the declared slot
 index within that channel, so a variadic slot's effect covers the
-slot, not one instance element. -/
+slot, not one instance element. Declared slot channel a decorator attaches to. Attribute
+arguments carry decorators too (`Arg<SymbolRefAttr, "", [MemRead]>`
+in `MLProgramOps.td` at the pinned snapshot): the effect is on the
+referenced value, recorded against the attribute slot. -/
+inductive SlotChannel where
+  | operand
+  | result
+  | attribute
+deriving DecidableEq, Repr
+
 structure ValueEffect where
-  isResult : Bool
+  channel : SlotChannel
   slot : Nat
   effect : Effect
 deriving DecidableEq, Repr
@@ -371,10 +380,10 @@ theorem pureVerdict_unknown_effects_ne_accept {s : MechanismSummary}
   cases hacc.2
 
 /-- Recorded per-slot decorator effects for one declared slot. -/
-def slotEffects (s : MechanismSummary) (isResult : Bool) (slot : Nat) :
-    List Effect :=
+def slotEffects (s : MechanismSummary) (channel : SlotChannel)
+    (slot : Nat) : List Effect :=
   (s.valueEffects.filter
-    (fun ve => ve.isResult == isResult && ve.slot == slot)).map
+    (fun ve => ve.channel == channel && ve.slot == slot)).map
     ValueEffect.effect
 
 /-- Verdict for "this slot carries an effect of this kind". A recorded
@@ -383,9 +392,9 @@ unknown: presence is definite. Absence rejects only when the total
 summary is known and no decorator records the kind on the slot;
 otherwise absence is unknown, never inferred from an unbounded
 summary. -/
-def slotEffectVerdict (s : MechanismSummary) (isResult : Bool)
+def slotEffectVerdict (s : MechanismSummary) (channel : SlotChannel)
     (slot : Nat) (kind : EffectKind) : Verdict :=
-  if (s.slotEffects isResult slot).any (fun e => e.kind == kind) then
+  if (s.slotEffects channel slot).any (fun e => e.kind == kind) then
     .accept
   else
     match s.effects with
@@ -393,26 +402,26 @@ def slotEffectVerdict (s : MechanismSummary) (isResult : Bool)
     | .unknown _ => .unknown
 
 theorem slotEffectVerdict_accept_of_mem {s : MechanismSummary}
-    {isResult : Bool} {slot : Nat} {e : Effect}
-    (h : ⟨isResult, slot, e⟩ ∈ s.valueEffects) :
-    s.slotEffectVerdict isResult slot e.kind = .accept := by
+    {channel : SlotChannel} {slot : Nat} {e : Effect}
+    (h : ⟨channel, slot, e⟩ ∈ s.valueEffects) :
+    s.slotEffectVerdict channel slot e.kind = .accept := by
   unfold slotEffectVerdict
-  have hmem : e ∈ s.slotEffects isResult slot := by
+  have hmem : e ∈ s.slotEffects channel slot := by
     unfold slotEffects
-    exact List.mem_map.mpr ⟨⟨isResult, slot, e⟩,
+    exact List.mem_map.mpr ⟨⟨channel, slot, e⟩,
       List.mem_filter.mpr ⟨h, by simp⟩, rfl⟩
-  have : (s.slotEffects isResult slot).any
+  have : (s.slotEffects channel slot).any
       (fun x => x.kind == e.kind) = true :=
     List.any_eq_true.mpr ⟨e, hmem, by simp⟩
   rw [if_pos this]
 
 theorem slotEffectVerdict_unknown_of_unknown_effects
-    {s : MechanismSummary} {isResult : Bool} {slot : Nat}
+    {s : MechanismSummary} {channel : SlotChannel} {slot : Nat}
     {kind : EffectKind} {reason : String}
     (h : s.effects = .unknown reason)
-    (habs : ¬ (s.slotEffects isResult slot).any
+    (habs : ¬ (s.slotEffects channel slot).any
       (fun e => e.kind == kind)) :
-    s.slotEffectVerdict isResult slot kind = .unknown := by
+    s.slotEffectVerdict channel slot kind = .unknown := by
   unfold slotEffectVerdict
   rw [if_neg (by simpa using habs), h]
 
@@ -421,12 +430,12 @@ total summary only when interpretation merged it there; the per-slot
 record alone does not manufacture a total. The merge obligation is
 stated in `Essence.Interpret`. -/
 theorem slotEffectVerdict_reject_of_known_absent
-    {s : MechanismSummary} {isResult : Bool} {slot : Nat}
+    {s : MechanismSummary} {channel : SlotChannel} {slot : Nat}
     {kind : EffectKind} {effects : List Effect}
     (h : s.effects = .known effects)
-    (habs : ¬ (s.slotEffects isResult slot).any
+    (habs : ¬ (s.slotEffects channel slot).any
       (fun e => e.kind == kind)) :
-    s.slotEffectVerdict isResult slot kind = .reject := by
+    s.slotEffectVerdict channel slot kind = .reject := by
   unfold slotEffectVerdict
   rw [if_neg (by simpa using habs), h]
 

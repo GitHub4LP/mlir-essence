@@ -126,4 +126,9 @@ end
 
 end Term
 
+/-- The builtin token type term: parameterless and opaque upstream
+(LangRef, Token Type), so identity is the whole content. Its
+discipline is judged in `Essence.Token`. -/
+def tokenType : Term := .ctor .type ⟨"builtin", "token"⟩ []
+
 end Essence

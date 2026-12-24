@@ -240,6 +240,120 @@ theorem segmentSizesVerdict_accept
   rw [hfilter]
   simp [hground, hdecode, hnonneg, hsum]
 
+/-- Whether one segment size can bind one declared slot: a single
+slot takes exactly one value, an optional slot at most one, and a
+variadic or variadic-of-variadic slot any run. -/
+def segmentSizeFits : SlotArity → Int → Bool
+  | .single, n => n = 1
+  | .optional, n => n = 0 || n = 1
+  | .variadic, n => 0 ≤ n
+  | .variadicOfVariadic _, n => 0 ≤ n
+
+/-- Binding verdict when segment sizes determine the binding: one
+size per declared slot, every size fitting its slot, summing to the
+actual count. This is what `AttrSizedOperandSegments` /
+`AttrSizedResultSegments` declare; counts alone leave two variadic
+slots ambiguous, but the sizes the instance carries do not. A size
+that does not fit its slot rejects rather than re-binding. -/
+def segmentBindingVerdict (arities : List SlotArity)
+    (sizes : List Int) (actual : Nat) : Verdict :=
+  if sizes.length ≠ arities.length then .reject
+  else if sizes.sum ≠ (actual : Int) then .reject
+  else if (arities.zip sizes).all
+      (fun p => segmentSizeFits p.1 p.2) then .accept
+  else .reject
+
+theorem segmentBindingVerdict_accept {arities : List SlotArity}
+    {sizes : List Int} {actual : Nat}
+    (hlen : sizes.length = arities.length)
+    (hsum : sizes.sum = (actual : Int))
+    (hfit : (arities.zip sizes).all
+      (fun p => segmentSizeFits p.1 p.2) = true) :
+    segmentBindingVerdict arities sizes actual = .accept := by
+  simp [segmentBindingVerdict, hlen, hsum, hfit]
+
+theorem segmentBindingVerdict_reject_of_sum
+    {arities : List SlotArity} {sizes : List Int} {actual : Nat}
+    (hlen : sizes.length = arities.length)
+    (hsum : sizes.sum ≠ (actual : Int)) :
+    segmentBindingVerdict arities sizes actual = .reject := by
+  simp [segmentBindingVerdict, hlen, hsum]
+
+/-- Count-binding verdict for operands or results under a schema.
+When the schema declares the segment-size slot the trait generates
+(`operandSegmentSizes` / `resultSegmentSizes`), the sizes the
+instance carries determine the binding and are judged as such; a
+missing, duplicated, or undecodable size attribute rejects, and a
+non-ground one is `unknown`. Without the declared slot the count
+alone decides, exactly as `countVerdict`: an undeclared size
+attribute in some other channel determines nothing here. -/
+def segmentedCountVerdict (schema : OpSchema) (segmentName : String)
+    (arities : List SlotArity) (actual : Nat)
+    (op : Operation) : Verdict :=
+  if segmentName ∉ schema.inherentAttrs.map AttrSlot.name then
+    countVerdict arities actual
+  else match op.inherentAttrs.filter (fun p => p.1 = segmentName) with
+    | [] => .reject
+    | [(_, term)] =>
+        if !term.isGround then .unknown
+        else match segmentSizes? term with
+          | none => .reject
+          | some sizes => segmentBindingVerdict arities sizes actual
+    | _ :: _ :: _ => .reject
+
+/-- Without the declared segment slot, the segmented verdict is the
+count verdict: no binding is borrowed from an undeclared attribute. -/
+theorem segmentedCountVerdict_of_undeclared {schema : OpSchema}
+    {segmentName : String} {arities : List SlotArity}
+    {actual : Nat} {op : Operation}
+    (h : segmentName ∉ schema.inherentAttrs.map AttrSlot.name) :
+    segmentedCountVerdict schema segmentName arities actual op =
+      countVerdict arities actual := by
+  simp [segmentedCountVerdict, h]
+
+theorem intParams?_map_int (sizes : List Int) :
+    intParams? (sizes.map Term.int) = some sizes := by
+  induction sizes with
+  | nil => rfl
+  | cons n rest ih => simp [intParams?, ih]
+
+/-- Two variadic slots bind determinately once declared segment
+sizes are carried: the sizes, not a guessed split, decide. -/
+theorem segmentedCountVerdict_two_variadic {schema : OpSchema}
+    {op : Operation} {sizes : List Int}
+    (hslot : "operandSegmentSizes" ∈
+      schema.inherentAttrs.map AttrSlot.name)
+    (hfilter : op.inherentAttrs.filter
+        (fun p => p.1 = "operandSegmentSizes") =
+      [("operandSegmentSizes",
+        .ctor .attr denseI32ArrayId (sizes.map Term.int))])
+    (hlen : sizes.length = 2)
+    (hsum : sizes.sum = (op.operands.length : Int))
+    (hnonneg : sizes.all (fun n => 0 ≤ n) = true) :
+    segmentedCountVerdict schema "operandSegmentSizes"
+        [.variadic, .variadic] op.operands.length op = .accept := by
+  unfold segmentedCountVerdict
+  rw [if_neg (by simpa using hslot), hfilter]
+  simp only [Term.isGround, List.all_map, Function.comp_def]
+  rw [if_neg (by simp)]
+  have hdecode : segmentSizes?
+      (.ctor .attr denseI32ArrayId (sizes.map Term.int)) =
+      some sizes := by
+    simp [segmentSizes?, denseI32ArrayId, intParams?_map_int]
+  rw [hdecode]
+  apply segmentBindingVerdict_accept hlen hsum
+  cases sizes with
+  | nil => simp at hlen
+  | cons a rest =>
+    cases rest with
+    | nil => simp at hlen
+    | cons b rest =>
+      cases rest with
+      | nil =>
+        simp only [List.all_cons, List.all_nil, Bool.and_true] at hnonneg
+        simp [segmentSizeFits, hnonneg]
+      | cons c rest => simp at hlen
+
 /-- Number of ways an actual count binds when every variadic slot binds
 exactly the common size `k`. A segment-sized slot is counted as a run
 for feasibility only; `sameVariadicVerdict` never accepts through it. -/
@@ -441,6 +555,39 @@ def discardableVerdict (present : List String) : Verdict :=
   if ¬ present.Nodup then .reject
   else if present.isEmpty then .accept
   else .unknown
+
+/-- Discardable verdict relative to names a caller judgment checks
+by value: a present name in `known` is accounted here and judged
+there — this verdict alone never accepts its value, and a caller
+that names a discardable attribute without checking it borrows
+acceptance. Any other present name stays `unknown`. -/
+def discardableVerdictWith (known present : List String) : Verdict :=
+  if ¬ present.Nodup then .reject
+  else if present.all (fun n => n ∈ known) then .accept
+  else .unknown
+
+theorem discardableVerdictWith_nil (present : List String) :
+    discardableVerdictWith [] present = discardableVerdict present := by
+  unfold discardableVerdictWith discardableVerdict
+  split
+  · rfl
+  · cases present with
+    | nil => rfl
+    | cons a rest => simp
+
+/-- Acceptance accounts for every present name: each is in `known`,
+so no discardable attribute is silently dropped. -/
+theorem discardableVerdictWith_accept {known present : List String}
+    (h : discardableVerdictWith known present = .accept) :
+    ∀ n ∈ present, n ∈ known := by
+  unfold discardableVerdictWith at h
+  split at h
+  · simp at h
+  · split at h
+    · intro n hn
+      have := List.all_eq_true.mp (by assumption) n hn
+      simpa using this
+    · simp at h
 
 theorem discardableVerdict_empty :
     discardableVerdict [] = .accept := rfl
@@ -804,15 +951,21 @@ def regionKindsVerdict (slots : List RegionSlot)
     (fun slot r => regionKindVerdict slot.kind r.kind) slots regions)
 
 /-- Structural conformance of an operation instance to a schema: the
-count-binding verdict of each counted slot kind, region block-count
+count-binding verdict of each counted slot kind (segment-determined
+where the schema declares the segment-size slot), region block-count
 bounds, inherent presence and name discipline in both storage forms,
 declared-overlap and pairwise channel disjointness across the
 properties, inherent, and discardable channels, and discardable
-attributes. No component is silently skipped. -/
-def conformanceVerdict (schema : OpSchema) (op : Operation) : Verdict :=
+attributes. `knownDiscardable` names discardable attributes a caller
+judgment checks by value; naming one without checking it borrows
+acceptance. No component is silently skipped. -/
+def conformanceVerdictWith (knownDiscardable : List String)
+    (schema : OpSchema) (op : Operation) : Verdict :=
   allVerdict
-    [countVerdict (schema.operands.map PortSlot.arity) op.operands.length,
-     countVerdict (schema.results.map PortSlot.arity) op.results.length,
+    [segmentedCountVerdict schema "operandSegmentSizes"
+       (schema.operands.map PortSlot.arity) op.operands.length op,
+     segmentedCountVerdict schema "resultSegmentSizes"
+       (schema.results.map PortSlot.arity) op.results.length op,
      countVerdict (schema.regions.map RegionSlot.arity) op.regions.length,
      regionBlockCountsVerdict schema.regions op.regions,
      countVerdict (schema.successors.map SuccessorSlot.arity)
@@ -827,24 +980,50 @@ def conformanceVerdict (schema : OpSchema) (op : Operation) : Verdict :=
        (op.discardableAttrs.map Prod.fst),
      channelDisjointVerdict (op.inherentAttrs.map Prod.fst)
        (op.discardableAttrs.map Prod.fst),
-     discardableVerdict (op.discardableAttrs.map Prod.fst)]
+     discardableVerdictWith knownDiscardable
+       (op.discardableAttrs.map Prod.fst)]
 
-/-- Conformance accept implies every counted slot kind binds uniquely:
-no kind is merely feasible under an ambiguous or segment-determined
-binding. -/
-theorem conformanceVerdict_accept_counts {schema : OpSchema}
-    {op : Operation} (h : conformanceVerdict schema op = .accept) :
-    countVerdict (schema.operands.map PortSlot.arity)
-        op.operands.length = .accept ∧
-      countVerdict (schema.results.map PortSlot.arity)
-        op.results.length = .accept ∧
+/-- Conformance with no caller-checked discardable attributes: any
+present discardable attribute is `unknown`. -/
+def conformanceVerdict (schema : OpSchema) (op : Operation) : Verdict :=
+  conformanceVerdictWith [] schema op
+
+/-- Conformance accept implies every counted slot kind binds
+determinately: operand and result bindings are determined by counts
+or by declared segment sizes, never merely feasible under an
+ambiguous binding. -/
+theorem conformanceVerdictWith_accept_counts
+    {knownDiscardable : List String} {schema : OpSchema}
+    {op : Operation}
+    (h : conformanceVerdictWith knownDiscardable schema op =
+      .accept) :
+    segmentedCountVerdict schema "operandSegmentSizes"
+        (schema.operands.map PortSlot.arity) op.operands.length op =
+        .accept ∧
+      segmentedCountVerdict schema "resultSegmentSizes"
+        (schema.results.map PortSlot.arity) op.results.length op =
+        .accept ∧
       countVerdict (schema.regions.map RegionSlot.arity)
         op.regions.length = .accept ∧
       countVerdict (schema.successors.map SuccessorSlot.arity)
         op.successors.length = .accept := by
-  unfold conformanceVerdict at h
+  unfold conformanceVerdictWith at h
   rw [allVerdict_accept_iff] at h
   exact ⟨h _ (by simp), h _ (by simp), h _ (by simp), h _ (by simp)⟩
+
+theorem conformanceVerdict_accept_counts {schema : OpSchema}
+    {op : Operation} (h : conformanceVerdict schema op = .accept) :
+    segmentedCountVerdict schema "operandSegmentSizes"
+        (schema.operands.map PortSlot.arity) op.operands.length op =
+        .accept ∧
+      segmentedCountVerdict schema "resultSegmentSizes"
+        (schema.results.map PortSlot.arity) op.results.length op =
+        .accept ∧
+      countVerdict (schema.regions.map RegionSlot.arity)
+        op.regions.length = .accept ∧
+      countVerdict (schema.successors.map SuccessorSlot.arity)
+        op.successors.length = .accept :=
+  conformanceVerdictWith_accept_counts h
 
 /-- Conformance accept also decomposes over the attribute channels:
 inherent presence and name discipline accept in both storage forms, no
@@ -866,7 +1045,7 @@ theorem conformanceVerdict_accept_attrs {schema : OpSchema}
       channelDisjointVerdict (op.inherentAttrs.map Prod.fst)
           (op.discardableAttrs.map Prod.fst) = .accept ∧
       op.discardableAttrs = [] := by
-  unfold conformanceVerdict at h
+  unfold conformanceVerdict conformanceVerdictWith at h
   rw [allVerdict_accept_iff] at h
   refine ⟨h _ (by simp), h _ (by simp), h _ (by simp), h _ (by simp),
     h _ (by simp), h _ (by simp), ?_⟩
@@ -876,8 +1055,10 @@ theorem conformanceVerdict_accept_attrs {schema : OpSchema}
       cases hd : op.discardableAttrs with
       | nil => exact hne hd
       | cons a rest => simp [hd] at hmap
-    exact discardableVerdict_nonempty_ne_accept hnames
-      (h _ (by simp))
+    have hd : discardableVerdictWith []
+        (op.discardableAttrs.map Prod.fst) = .accept := h _ (by simp)
+    rw [discardableVerdictWith_nil] at hd
+    exact discardableVerdict_nonempty_ne_accept hnames hd
 
 /-- Conformance accept also means every declared region block-count
 bound was satisfied under every feasible binding: acceptance is
@@ -885,7 +1066,7 @@ never borrowed over an undetermined binding. -/
 theorem conformanceVerdict_accept_blockCounts {schema : OpSchema}
     {op : Operation} (h : conformanceVerdict schema op = .accept) :
     regionBlockCountsVerdict schema.regions op.regions = .accept := by
-  unfold conformanceVerdict at h
+  unfold conformanceVerdict conformanceVerdictWith at h
   rw [allVerdict_accept_iff] at h
   exact h _ (by simp)
 
@@ -1202,6 +1383,10 @@ example :
 #print axioms channelDisjointVerdict_accept_iff
 #print axioms declaredAttrOverlapVerdict_accept_iff
 #print axioms declaredAttrOverlapVerdict_overlap_ne_accept
+#print axioms segmentBindingVerdict_accept
+#print axioms segmentedCountVerdict_of_undeclared
+#print axioms segmentedCountVerdict_two_variadic
+#print axioms discardableVerdictWith_accept
 #print axioms conformanceVerdict_accept_counts
 #print axioms conformanceVerdict_accept_attrs
 #print axioms blockCountVerdict_exactly_reject

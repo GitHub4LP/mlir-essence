@@ -52,7 +52,8 @@ specification. Standard: structure exact, escape explicit.
   (arguments mix operands/attributes/properties and must be split),
   traits, assembly format, and hook existence bits (verifier, region
   verifier, folder, canonicalizer, builders, extra class code). Every hook
-  bit is an inventory entry; `hasVerifier` downgrades `exact`.
+  bit is an inventory entry; `hasVerifier` existence is a declaration
+  fact, its body downgrades the body axis, not declaration capture.
 - Argument decorators are first-class declarations (per-variable memory
   effects travel this channel).
 - Slot layer vs value layer: optional (0..1), variadic (0..n),

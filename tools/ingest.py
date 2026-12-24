@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import inventory as inv  # noqa: E402
+import tdparse  # noqa: E402
 
 OUT_OF_SCOPE_DIRS = {
     "LLVMIR", "NVVM", "SPIRV", "X86", "ArmNeon", "ArmSME", "ArmSVE",
@@ -80,7 +81,8 @@ def worker(td_root: str, rel: str, names: list[str]) -> int:
     import eudsl_tblgen as tblgen
 
     keeper = tblgen.RecordKeeper()
-    keeper.parse_td(str(Path(td_root) / rel), [td_root])
+    keeper.parse_td(str(Path(td_root) / rel),
+                    tdparse.include_dirs(td_root, rel))
     defs = keeper.get_defs()
     classes = keeper.get_classes()
     out = {}
@@ -149,7 +151,7 @@ def worker(td_root: str, rel: str, names: list[str]) -> int:
         evidence["extraClassCode"] = bool(
             string_field("extraClassDeclaration")
             or string_field("extraClassDefinition"))
-        evidence["assemblyFormat"] = bool(string_field("assemblyFormat"))
+        evidence["assemblyFormat"] = "custom<" in (string_field("assemblyFormat") or "")
         trait_info = []
         if "traits" in present:
             for trait in rec.get_value_as_list_of_defs("traits"):

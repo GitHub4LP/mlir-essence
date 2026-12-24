@@ -83,6 +83,15 @@
   {
    "category": "structure",
    "classification": "modeled",
+   "counterpart": "Essence.Function",
+   "covers": [],
+   "id": "ir.function-module-verifiers",
+   "source": "mlir/include/mlir/Dialect/Func/IR/FuncOps.td",
+   "unknownSource": "FuncOp::verifyRegions and ModuleOp::verify modeled; module at-most-one data-layout-spec bound enforced as remedy where upstream emits the diagnostic without failing"
+  },
+  {
+   "category": "structure",
+   "classification": "modeled",
    "counterpart": "Essence.Exchange",
    "covers": [],
    "id": "ir.successor-operand-segmentation",
@@ -98,11 +107,11 @@
   },
   {
    "category": "structure",
-   "classification": "opaque-boundary",
+   "classification": "modeled",
+   "counterpart": "Essence.Token",
    "covers": [],
    "id": "ir.token-values",
-   "source": "mlir/docs/Tokens.md",
-   "unknownSource": "token identity/forwarding prohibition not in kernel"
+   "source": "mlir/docs/Tokens.md"
   },
   {
    "category": "registry",
@@ -150,7 +159,24 @@
    "covers": [],
    "id": "ods.cpred-leaves",
    "source": "mlir/include/mlir/IR/OpBase.td",
-   "unknownSource": "C++ predicate strings; recognized forms only"
+   "unknownSource": "unrecognized C++ predicate strings; interface-class membership and unregistered families stay opaque"
+  },
+  {
+   "category": "constraint",
+   "classification": "modeled",
+   "covers": [],
+   "id": "ods.term-predicates",
+   "source": "mlir/include/mlir/IR/OpBase.td",
+   "counterpart": "Essence.TermPred"
+  },
+  {
+   "category": "constraint",
+   "classification": "modeled",
+   "covers": [],
+   "id": "ods.types-match-with",
+   "source": "mlir/include/mlir/IR/OpBase.td",
+   "counterpart": "Essence.WellFormed.typesMatchVerdict",
+   "unknownSource": "unrecognized transforms and comparators stay opaque leaves"
   },
   {
    "category": "trait",
@@ -190,7 +216,7 @@
    "covers": [],
    "id": "ods.assembly-format",
    "source": "mlir/docs/LangRef.md",
-   "unknownSource": "syntax scope decision pending; binding effects retained"
+   "unknownSource": "syntax scope decision pending; declarative format text captured as declaration data, custom directives remain a named body boundary"
   },
   {
    "category": "diagnostic",
@@ -671,7 +697,7 @@
   {
    "category": "structure",
    "classification": "modeled",
-   "counterpart": "research/MECHANISMS.md",
+   "counterpart": "Essence.SymbolInterface",
    "covers": [
     "docs/SymbolsAndSymbolTables.md"
    ],
@@ -690,13 +716,13 @@
   },
   {
    "category": "structure",
-   "classification": "opaque-boundary",
+   "classification": "modeled",
+   "counterpart": "Essence.Token",
    "covers": [
     "docs/Tokens.md"
    ],
    "id": "docs.Tokens",
-   "source": "mlir/docs/Tokens.md",
-   "unknownSource": "surface disposition opaque-boundary; see curated entries"
+   "source": "mlir/docs/Tokens.md"
   },
   {
    "category": "registry",
@@ -726,7 +752,7 @@
    ],
    "id": "dialect.Arith",
    "source": "mlir/include/mlir/Dialect/Arith",
-   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+   "unknownSource": "declarations ingested; flag interfaces and tensor-dims predicate modeled; folder/canonicalizer/verifier bodies and range/divisibility/vector-unroll interface bodies opaque; elementwise obligation and mappable trait promises modeled"
   },
   {
    "category": "registry",
@@ -876,7 +902,8 @@
    ],
    "id": "dialect.Linalg",
    "source": "mlir/include/mlir/Dialect/Linalg",
-   "unknownSource": "declarations ingested; dialect C++ mechanisms opaque"
+   "unknownSource": "handwritten declarations ingested; named structured declarations compiled from YAML, structured semantics carried in the kernel declaration and judged in Essence.Linalg; generated index-attribute slots captured with structured dense element-type and shape checks; segment sizes bind variadic slots in conformance and constraint satisfaction, type-variable agreement is judged over scalar and tensor arguments, and the memoized indexing-maps cache is checked against the derived maps; shapes-to-loops inversion and dialect C++ mechanisms opaque",
+   "counterpart": "Essence.Linalg"
   },
   {
    "category": "registry",
@@ -1220,13 +1247,14 @@
   },
   {
    "category": "interface",
-   "classification": "opaque-boundary",
+   "classification": "modeled",
+   "counterpart": "Essence.DestinationStyle",
    "covers": [
     "interface/DestinationStyleOpInterface.td"
    ],
    "id": "interface.DestinationStyleOpInterface",
    "source": "mlir/include/mlir/Interfaces/DestinationStyleOpInterface.td",
-   "unknownSource": "interface body/methods opaque; membership accounting only"
+   "unknownSource": "init range supplied only by an exact getDpsInitsMutable definition designating a declared operand slot, including the fixed named-structured-op header template returning its outputs slot; other method bodies stay unknown and slot names supply nothing; dynamic dimension agreement is runtime"
   },
   {
    "category": "interface",
@@ -1240,13 +1268,14 @@
   },
   {
    "category": "interface",
-   "classification": "opaque-boundary",
+   "classification": "modeled",
+   "counterpart": "Essence.Function",
    "covers": [
     "interface/FunctionInterfaces.td"
    ],
    "id": "interface.FunctionInterfaces",
    "source": "mlir/include/mlir/Interfaces/FunctionInterfaces.td",
-   "unknownSource": "interface body/methods opaque; membership accounting only"
+   "unknownSource": "verifyTrait modeled as Essence.functionCheckingVerdict; verifyType/verifyBody overrides and dialect region-attribute verifiers enter as verdicts, capability stays unknown"
   },
   {
    "category": "interface",
@@ -1686,7 +1715,8 @@
    ],
    "id": "conversion.AffineToStandard",
    "source": "mlir/include/mlir/Conversion/AffineToStandard",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -1816,7 +1846,8 @@
    ],
    "id": "conversion.BufferizationToMemRef",
    "source": "mlir/include/mlir/Conversion/BufferizationToMemRef",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -1876,7 +1907,8 @@
    ],
    "id": "conversion.ComplexToStandard",
    "source": "mlir/include/mlir/Conversion/ComplexToStandard",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -1896,7 +1928,8 @@
    ],
    "id": "conversion.ControlFlowToSCF",
    "source": "mlir/include/mlir/Conversion/ControlFlowToSCF",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2056,7 +2089,8 @@
    ],
    "id": "conversion.LinalgToStandard",
    "source": "mlir/include/mlir/Conversion/LinalgToStandard",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2086,7 +2120,8 @@
    ],
    "id": "conversion.MathToFuncs",
    "source": "mlir/include/mlir/Conversion/MathToFuncs",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2266,7 +2301,8 @@
    ],
    "id": "conversion.ReconcileUnrealizedCasts",
    "source": "mlir/include/mlir/Conversion/ReconcileUnrealizedCasts",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2286,7 +2322,8 @@
    ],
    "id": "conversion.SCFToControlFlow",
    "source": "mlir/include/mlir/Conversion/SCFToControlFlow",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2356,7 +2393,8 @@
    ],
    "id": "conversion.ShapeToStandard",
    "source": "mlir/include/mlir/Conversion/ShapeToStandard",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2376,7 +2414,8 @@
    ],
    "id": "conversion.TensorToLinalg",
    "source": "mlir/include/mlir/Conversion/TensorToLinalg",
-   "unknownSource": "conversion rules not ingested; morphism judgment applies"
+   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
+   "counterpart": "Essence.Conversion"
   },
   {
    "category": "conversion",
@@ -2807,6 +2846,24 @@
    "id": "tablegen.Type",
    "source": "mlir/include/mlir/TableGen/Type.h",
    "unknownSource": "ODS class not fully interpreted"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.OpAsm",
+   "covers": [],
+   "id": "interface.RegionKindInterface",
+   "source": "mlir/include/mlir/IR/RegionKindInterface.td",
+   "unknownSource": "getRegionKind body is per-operation capability; determined corners are registered absence (SSACFG by the upstream rule), the HasOnlyGraphRegion trait (graph), and the declared hasSSADominance default; a claimed interface without the trait and an unregistered operation leave kind unknown"
+  },
+  {
+   "category": "interface",
+   "classification": "modeled",
+   "counterpart": "Essence.OpAsm",
+   "covers": [],
+   "id": "interface.OpAsmOpInterface",
+   "source": "mlir/include/mlir/IR/OpAsmInterface.td",
+   "unknownSource": "naming and default-dialect hook bodies are per-operation capability with declared defaults; alias shape (no dot, no trailing digit) and result-pack shape are checking judgments, and satisfying them does not establish hook output; type/attribute/dialect alias interfaces are not registered contracts"
   }
  ],
  "snapshot": "b4b0ff22"

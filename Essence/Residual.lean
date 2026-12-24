@@ -136,15 +136,17 @@ about structure, dominance, typing, or trait obligations. -/
 theorem regionResidual_eval_accept_of_regionVerdict
     {ctx : DeclarationContext} {oracle : Oracle} :
     ∀ (fuel : Nat) (noTerminator : Verdict)
-      (types : List (ValueId × Term)) (r : Region),
-      WellFormed.regionVerdict ctx oracle types fuel noTerminator r =
+      (types : List (ValueId × Term))
+      (ancestors : WellFormed.Ancestors) (r : Region),
+      WellFormed.regionVerdict ctx oracle types ancestors fuel
+        noTerminator r =
         .accept →
       (regionResidual ctx r).eval (fun _ => none) oracle =
         .accept := by
   intro fuel
   induction fuel using Nat.strong_induction_on with
   | _ fuel ih =>
-      intro noTerminator types r h
+      intro noTerminator types ancestors r h
       cases fuel with
       | zero => simp [WellFormed.regionVerdict] at h
       | succ fuel =>
@@ -159,8 +161,8 @@ theorem regionResidual_eval_accept_of_regionVerdict
           rw [eval_foldr_and_accept]
           intro f hf
           obtain ⟨op, hop, rfl⟩ := List.mem_map.mp hf
-          have hopv : WellFormed.opVerdict ctx oracle types fuel
-              op = .accept := by
+          have hopv : WellFormed.opVerdict ctx oracle types ancestors
+              fuel op = .accept := by
             apply hall
             simp only [List.mem_append, List.mem_cons]
             exact Or.inr (List.mem_flatMap.mpr
@@ -192,7 +194,7 @@ theorem regionResidual_eval_accept_of_regionVerdict
                 | some d =>
                     simp only []
                     have hinstance :=
-                      (Satisfaction.instanceVerdict_accept_iff.mp
+                      (Satisfaction.instanceVerdictWith_accept_iff.mp
                         (by simpa [hlookup] using hdeclared)).2.2
                     exact (Satisfaction.opVerdict_accept_iff.mp
                       hinstance).2.2.2.2.2.2
@@ -200,13 +202,14 @@ theorem regionResidual_eval_accept_of_regionVerdict
                 intro f hf
                 obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hf
                 have hrVerdict :
-                    WellFormed.regionVerdict ctx oracle types fuel
+                    WellFormed.regionVerdict ctx oracle types
+                      (decl :: ancestors.1, ancestors.2) fuel
                       (ctx.traitVerdict decl
                         WellFormed.noTerminatorTraitId) r =
                       .accept :=
                   allVerdict_accept_iff.mp hregions _
                     (List.mem_map.mpr ⟨r, hr, rfl⟩)
-                exact ih fuel (by omega) _ types r hrVerdict
+                exact ih fuel (by omega) _ types _ r hrVerdict
 
 /-- The residual projection refines the port projection: carrying
 internal constraints only shrinks acceptance and grows rejection. -/
@@ -233,7 +236,7 @@ theorem Definition.use_refines_residualProjection
       WellFormed.regionVerdict ctx oracle
         (d.graph.boundary.inputs ++
           Typing.regionTypedDefs d.graph.body)
-        fuel noTerminator d.graph.body ≠ .unknown) :
+        ([], false) fuel noTerminator d.graph.body ≠ .unknown) :
     VerdictRefines
       (fun oracle types op =>
         d.useVerdict ctx oracle fuel noTerminator types op)
@@ -249,7 +252,7 @@ theorem Definition.use_refines_residualProjection
         (d.residualFormula ctx).eval (fun _ => none) oracle =
           .accept :=
       regionResidual_eval_accept_of_regionVerdict fuel noTerminator
-        _ d.graph.body
+        _ ([], false) d.graph.body
         (WellFormed.graphVerdict_accept hgraph).2.2.2.2.2
     obtain ⟨hconf, hkind, hsat⟩ :=
       Satisfaction.instanceVerdict_accept_iff.mp hprojection
@@ -312,10 +315,10 @@ theorem Definition.use_refines_residualProjection
             WellFormed.regionVerdict ctx oracle
               (d.graph.boundary.inputs ++
                 Typing.regionTypedDefs d.graph.body)
-              fuel noTerminator d.graph.body ≠ .accept := by
+              ([], false) fuel noTerminator d.graph.body ≠ .accept := by
           intro haccept
           have := regionResidual_eval_accept_of_regionVerdict
-            fuel noTerminator _ d.graph.body haccept
+            fuel noTerminator _ ([], false) d.graph.body haccept
           have h7' : (d.residualFormula ctx).eval (fun _ => none)
               oracle = .reject := h7
           have this' : (d.residualFormula ctx).eval (fun _ => none)
@@ -326,11 +329,11 @@ theorem Definition.use_refines_residualProjection
             WellFormed.regionVerdict ctx oracle
               (d.graph.boundary.inputs ++
                 Typing.regionTypedDefs d.graph.body)
-              fuel noTerminator d.graph.body = .reject := by
+              ([], false) fuel noTerminator d.graph.body = .reject := by
           cases hv : WellFormed.regionVerdict ctx oracle
               (d.graph.boundary.inputs ++
                 Typing.regionTypedDefs d.graph.body)
-              fuel noTerminator d.graph.body with
+              ([], false) fuel noTerminator d.graph.body with
           | accept => exact absurd hv hregionNeAccept
           | reject => rfl
           | unknown => exact absurd hv (hadequate oracle)
@@ -353,7 +356,7 @@ private def residualExampleOp (decl : CtorId) : Operation where
 private def residualExampleContext (formula : Formula) :
     DeclarationContext :=
   ⟨⟨[⟨⟨"example", "inner"⟩, ⟨[], [], [], [], [], [], formula⟩,
-      "example", .exact⟩]⟩, ⟨[]⟩⟩
+      "example", ⟨.exact, .modeled⟩, none, none, none⟩]⟩, ⟨[]⟩⟩
 
 private def residualExampleDefinition : Definition :=
   ⟨⟨"example", "composite"⟩,

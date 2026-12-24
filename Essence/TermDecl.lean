@@ -136,8 +136,16 @@ structure TermDecl where
   params : List TermParam
   formula : Formula
   provenance : String
-  importClass : ImportClass
+  exactness : Exactness
 deriving Repr
+
+namespace TermDecl
+
+/-- Derived single-axis classification; see `Exactness.importClass`. -/
+def importClass (d : TermDecl) : ImportClass :=
+  d.exactness.importClass
+
+end TermDecl
 
 /-- Compile one parameter. An opaque sort, a recorded default, and each
 parameter hook record a named reason. -/
@@ -172,6 +180,10 @@ def compileTermTrait : RawTrait → Formula × List String
        (if extraClassOf then
           [s!"interface-membership-conditional:{id.id.name}"] else []))
   | .other name => (.top, [s!"unclassified-trait:{name}"])
+  | .withDependents trait dependents =>
+      dependents.foldl (fun acc t =>
+        let (f, rs) := compileTermTrait t
+        (.and acc.1 f, acc.2 ++ rs)) (compileTermTrait trait)
 
 /-- Downgrade reasons for a raw term declaration. Exact classification
 is defined as this list being empty, so every reason source must appear
@@ -188,8 +200,8 @@ def termDeclReasons (raw : RawTermDecl) : List String :=
   (raw.traits.map compileTermTrait).flatMap Prod.snd ++
   raw.hooks.map (fun h => s!"hook:{h}")
 
-/-- Interpret a raw type/attribute declaration. Classification is
-`exact` exactly when no reason was recorded. -/
+/-- Interpret a raw type/attribute declaration. Exactness is two-axis
+over the recorded reasons. -/
 def interpretTermDecl (raw : RawTermDecl) : TermDecl :=
   let reasons := termDeclReasons raw
   { id := ⟨raw.dialect, raw.mnemonic⟩
@@ -198,16 +210,17 @@ def interpretTermDecl (raw : RawTermDecl) : TermDecl :=
     formula := (raw.traits.map compileTermTrait).foldl
       (fun acc fr => .and acc fr.1) .top
     provenance := raw.provenance
-    importClass := if reasons.isEmpty then .exact
-      else .opaqueBoundary reasons }
+    exactness := exactnessOfReasons reasons }
 
 /-- Exact classification means the full reason list is empty. -/
 theorem interpretTermDecl_exact_reasons {raw : RawTermDecl}
     (h : (interpretTermDecl raw).importClass = .exact) :
     termDeclReasons raw = [] := by
-  cases hr : (termDeclReasons raw).isEmpty with
-  | true => exact List.isEmpty_iff.mp hr
-  | false => simp [interpretTermDecl, hr] at h
+  unfold TermDecl.importClass Exactness.importClass at h
+  split at h
+  · rename_i hexact
+    exact exactnessOfReasons_isExact_iff.mp hexact
+  · simp at h
 
 /-- Exact classification implies every parameter sort is kernel-exact:
 an opaque C++ parameter cannot hide inside an exact declaration. -/
@@ -368,8 +381,16 @@ structure EnumDecl where
   bitEnum : Bool
   cases : List EnumCaseDecl
   provenance : String
-  importClass : ImportClass
+  exactness : Exactness
 deriving Repr
+
+namespace EnumDecl
+
+/-- Derived single-axis classification; see `Exactness.importClass`. -/
+def importClass (d : EnumDecl) : ImportClass :=
+  d.exactness.importClass
+
+end EnumDecl
 
 /-- Downgrade reasons for a raw enum declaration: hooks (parser/printer
 code on the `EnumAttrInfo` form), an empty case list, duplicate symbols
@@ -395,15 +416,16 @@ def interpretEnumDecl (raw : RawEnumDecl) : EnumDecl :=
     bitEnum := raw.bitEnum
     cases := raw.cases
     provenance := raw.provenance
-    importClass := if reasons.isEmpty then .exact
-      else .opaqueBoundary reasons }
+    exactness := exactnessOfReasons reasons }
 
 theorem interpretEnumDecl_exact_reasons {raw : RawEnumDecl}
     (h : (interpretEnumDecl raw).importClass = .exact) :
     enumDeclReasons raw = [] := by
-  cases hr : (enumDeclReasons raw).isEmpty with
-  | true => exact List.isEmpty_iff.mp hr
-  | false => simp [interpretEnumDecl, hr] at h
+  unfold EnumDecl.importClass Exactness.importClass at h
+  split at h
+  · rename_i hexact
+    exact exactnessOfReasons_isExact_iff.mp hexact
+  · simp at h
 
 /-! Specification examples. -/
 

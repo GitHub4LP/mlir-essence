@@ -1,5 +1,6 @@
 import Essence.Term
 import Essence.Formula
+import Essence.Structured
 import Essence.Schema
 import Essence.Graph
 import Essence.Conformance
@@ -11,8 +12,13 @@ import Essence.Typing
 import Essence.Yield
 import Essence.Satisfaction
 import Essence.Shaped
+import Essence.Elementwise
+import Essence.Token
+import Essence.Linalg
+import Essence.DestinationStyle
 import Essence.WellFormed
 import Essence.Alignment
+import Essence.ArithFlags
 import Essence.BranchCast
 import Essence.RegionBranch
 import Essence.Parallel
@@ -41,3 +47,7 @@ import Essence.LoopCall
 
 import Essence.InlineSplice
 import Essence.Inliner
+import Essence.Conversion
+import Essence.SymbolInterface
+import Essence.Function
+import Essence.OpAsm

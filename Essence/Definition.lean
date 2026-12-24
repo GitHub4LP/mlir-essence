@@ -399,6 +399,12 @@ theorem use_accept_counts {ctx : DeclarationContext}
     (Satisfaction.instanceVerdict_accept_iff.mp h.2.2).1
   obtain ⟨hoperands, hresults, hregions, hsuccessors⟩ :=
     conformanceVerdict_accept_counts hconformance
+  -- The projection declares no segment slot, so its segmented
+  -- count verdicts are the count verdicts.
+  rw [segmentedCountVerdict_of_undeclared (by
+    simp [portProjection])] at hoperands
+  rw [segmentedCountVerdict_of_undeclared (by
+    simp [portProjection])] at hresults
   refine ⟨boundary_count_eq_of_accept hoperands,
     boundary_count_eq_of_accept hresults, ?_, ?_,
     (conformanceVerdict_accept_attrs hconformance).2.2.2.2.2.2⟩
@@ -473,10 +479,12 @@ theorem use_reject_of_operand_count_ne {ctx : DeclarationContext}
     (by simp)
   apply Satisfaction.instanceVerdict_reject_iff.mpr
   apply Or.inl
-  unfold conformanceVerdict
+  unfold conformanceVerdict conformanceVerdictWith
   apply allVerdict_reject_of_mem (v :=
-    countVerdict (d.portProjection.operands.map PortSlot.arity)
-      op.operands.length) (by simp)
+    segmentedCountVerdict d.portProjection "operandSegmentSizes"
+      (d.portProjection.operands.map PortSlot.arity)
+      op.operands.length op) (by simp)
+  rw [segmentedCountVerdict_of_undeclared (by simp [portProjection])]
   rw [countVerdict_reject_iff]
   show countAssignments
       ((boundaryPorts d.graph.boundary.inputs).map PortSlot.arity)

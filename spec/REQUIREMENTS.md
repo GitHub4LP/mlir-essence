@@ -7,7 +7,7 @@ Build a complete, faithful, and principled formal model of the essence of MLIR a
 “Complete” does not mean a dialect or op count. It means:
 
 1. every in-scope official mechanism has a model counterpart or an explicit unknown;
-2. every in-scope upstream declaration is classified `exact`, `opaque`, `fallback`, or `out_of_scope`, with source-side reconciliation;
+2. every in-scope upstream declaration is classified on two axes — declaration-exact (faithful capture, hook/interface existence as axiomatic input) and body-modeled (bodies behind declared names modeled) — with the derived `exact` / `opaque` / `fallback` / `out_of_scope` classification and source-side reconciliation; neither axis substitutes for the other;
 3. native ops, graph-composed custom ops, functions, and modules compose under the same laws;
 4. schema derivation from a graph is precise and provable;
 5. Graph-to-Graph transformations share one morphism structure with explicit boundary, legality, materialization, and failure semantics;
@@ -88,7 +88,7 @@ Required discipline:
 
 - zero `sorryAx` and no custom axioms in the trusted kernel;
 - every theorem labeled by guarantee tier;
-- every `exact` traceable to source inventory;
+- every exactness claim, per axis, traceable to source inventory;
 - every `unknown` traceable to a source item or a stated undecided problem;
 - upstream snapshot, `.td` source, ingestion-tool versions, and formal toolchain pinned and recorded;
 - no unqualified “complete”, “faithful”, or “verified” claim in documentation;

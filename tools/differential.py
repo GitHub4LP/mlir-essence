@@ -36,13 +36,16 @@ module is imported through generic-form exchange (`tools/exchange.py`,
 declaration context assembled from interpreted declarations over the
 pinned tree (`tools/interpret.py` raw data, `Essence.declarationContextOf`).
 Declarations supply schema structure, attribute-channel separation,
-and region kinds; missing or non-`exact` declarations are named
-unknowns that block acceptance, and conflicting duplicate declarations
+and region kinds; missing declarations, declaration-axis inexactness,
+and unmodeled bodies are separate named unknowns that block
+unqualified acceptance, and conflicting duplicate declarations
 are excluded and named rather than chosen between. Judging a
 wheel-imported graph against pinned declarations is well-defined —
 acceptance would mean conformance to the pinned declarations — and
 the report states both snapshots rather than identifying them. The
-recorded Essence verdict is the expected
+declaration-scoped verdict is reported beside the unqualified one; it
+drops only body-axis unknowns and never counts as upstream agreement.
+The recorded Essence verdict is the expected
 computed verdict; a mismatch is an unaccounted divergence, never
 silently re-recorded. Upstream parse and verify are conflated in the
 binding, so a module upstream rejects cannot be imported and Essence
@@ -62,6 +65,7 @@ Counts appear only in the output, computed at run time.
 """
 
 import json
+import re
 import sys
 from collections import Counter
 from importlib import metadata
@@ -70,6 +74,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import exchange  # noqa: E402
 import ingest  # noqa: E402
+import linalg_yaml  # noqa: E402
 
 # Mirror of Essence.accountedVerdict: the accounted combinations.
 ACCOUNTED = {
@@ -112,15 +117,21 @@ NAMESPACE = {
     "Vector": "vector",
 }
 
-# Per-dialect templates. `valid` is a module upstream accepts; Essence is
-# `unknown` at the dialect's opaque boundary (declarations ingested,
-# dialect C++ mechanisms opaque), so every valid case is an accounted
-# `opaque` divergence, never agreement. Each mutation is
+# Per-dialect templates. `valid` is a module upstream accepts. Essence
+# accepts the valid cases in ACCEPTED_VALID, whose operations carry no
+# WF-blocking unmodeled body; the rest stay `unknown` at the dialect's
+# opaque boundary, an accounted `opaque` divergence, never agreement.
+# Each mutation is
 # (name, find, replace, upstream, essence, class, ledger id, basis) and
 # generates one further case from the valid template; a mutation
 # upstream rejects additionally carries the generic form of the same
 # module as a ninth element, imported unverified for the Essence
 # verdict and oracle-checked against the recorded upstream verdict.
+ACCEPTED_VALID = frozenset({
+    "arith", "bufferization", "builtin", "cf", "complex", "dlti",
+    "index", "math", "ptr", "smt", "ub", "vector",
+})
+
 TEMPLATES = {
     "builtin": {
         "ledger": "dialect.Builtin",
@@ -170,11 +181,10 @@ TEMPLATES = {
              "Essence.Conformance: nonempty discardable channel is "
              "unknown, dialect verification opaque"),
             ("missing-terminator", "\n return %b : i32", "",
-             "reject", "unknown", "opaque", "ods.native-traits",
-             "unverified generic import; Terminator trait absence "
-             "for the final operation is not established by its "
-             "non-exact declaration, so terminator discipline is "
-             "unknown rather than borrowed from upstream",
+             "reject", "reject", "none", "ir.terminator-discipline",
+             "unverified generic import; complete trait capture "
+             "establishes Terminator absence for the final "
+             "operation, so terminator discipline rejects",
              '"builtin.module"() ({ "func.func"() <{function_type = '
              '(i32) -> i32, sym_name = "f"}> ({ ^bb0(%arg0: i32): '
              '%0 = "arith.addi"(%arg0, %arg0) <{overflowFlags = '
@@ -190,8 +200,8 @@ TEMPLATES = {
         "mutations": [
             ("await-non-token", "async.await %t : !async.token",
              "%a = arith.constant 1 : i32\n async.await %a : i32",
-             "reject", "unknown", "opaque", "ods.cpred-leaves",
-             "operand constraint is an opaque predicate leaf",
+             "reject", "reject", "none", "ods.term-predicates",
+             "operand class constraint compiles to a term predicate",
              '"builtin.module"() ({ "func.func"() <{function_type = '
              '() -> (), sym_name = "f"}> ({ '
              '%t = "async.execute"() <{operandSegmentSizes = '
@@ -220,8 +230,9 @@ TEMPLATES = {
              " %m = bufferization.to_buffer %t"
              " : tensor<4xf32> to memref<8xf32>\n"
              " return %m : memref<8xf32>",
-             "reject", "unknown", "opaque", "dialect.Bufferization",
-             "shape agreement is dialect verifier behavior, opaque",
+             "reject", "reject", "none", "ods.types-match-with",
+             "typesMatchAfterBufferization compiles to a shape and "
+             "element agreement obligation over the named slots",
              '"builtin.module"() ({ "func.func"() <{function_type = '
              '(tensor<4xf32>) -> memref<8xf32>, sym_name = "f"}> ({ '
              '^bb0(%arg0: tensor<4xf32>): '
@@ -260,8 +271,8 @@ TEMPLATES = {
              ': () -> () }) : () -> ()'),
             ("condition-type", "cf.br ^bb1(%a : i32)",
              "cf.cond_br %a, ^bb1(%a : i32), ^bb1(%a : i32)",
-             "reject", "unknown", "opaque", "ods.cpred-leaves",
-             "i1 condition constraint is an opaque predicate leaf",
+             "reject", "reject", "none", "ods.term-predicates",
+             "i1 condition constraint compiles to a term predicate",
              '"builtin.module"() ({ "func.func"() <{function_type = '
              '(i32) -> i32, sym_name = "f"}> ({ ^bb0(%arg0: i32): '
              '"cf.cond_br"(%arg0, %arg0, %arg0)[^bb1, ^bb1] '
@@ -273,12 +284,12 @@ TEMPLATES = {
              "%c = arith.constant true\n"
              " cf.cond_br %c, ^bb1(%a : i32), ^bb2\n"
              " ^bb2:\n cf.br ^bb1(%b : i32)",
-             "reject", "unknown", "opaque",
-             "syntax.generic-form-exchange",
-             "unverified generic import; dominance/scope is a "
-             "kernel judgment (Essence.Dominance) but the region "
-             "kind is unknown without declaration evidence, so "
-             "dominance is unknown rather than assumed SSACFG",
+             "reject", "reject", "none",
+             "ir.dominance-scope",
+             "unverified generic import; region kind is SSACFG by "
+             "declaration evidence (complete closed trait list, no "
+             "RegionKindInterface), so dominance/scope rejects in "
+             "the kernel",
              '"builtin.module"() ({ "func.func"() <{function_type = '
              '(i32) -> i32, sym_name = "f"}> ({ ^bb0(%arg0: i32): '
              '%c = "arith.constant"() <{value = true}> : () -> i1 '
@@ -290,11 +301,10 @@ TEMPLATES = {
              ': () -> () }) : () -> ()'),
             ("unreachable-block", "return %b : i32 } }",
              "return %b : i32\n ^bb2:\n return %b : i32 } }",
-             "accept", "unknown", "remedy", "ir.dominance-scope",
-             "Essence.Dominance rejects unreachable blocks once region "
-             "kind is known; exchange kind unknown keeps the computed "
-             "verdict unknown, upstream vacuous relaxation not "
-             "inherited"),
+             "accept", "reject", "remedy", "ir.dominance-scope",
+             "Essence.Dominance rejects unreachable blocks; region "
+             "kind is SSACFG by declaration evidence, upstream "
+             "vacuous relaxation not inherited"),
         ],
     },
     "dlti": {
@@ -352,6 +362,182 @@ TEMPLATES = {
                  " linalg.yield %s : f32 } -> tensor<4xf32>\n"
                  " return %r : tensor<4xf32> } }",
         "mutations": [],
+        # Named structured instance: generated declaration supplied,
+        # segment sizes determine the two variadic bindings, and the
+        # memoized indexing maps equal the derived maps, so the
+        # declaration-scoped verdict accepts while the unqualified
+        # verdict stays unknown at body-axis boundaries. The
+        # memoized-mismatch variant carries a cache that disagrees
+        # with the derivation; both verdicts reject.
+        "extra": [
+            {"name": "named-conv",
+             "text": "module { func.func @f("
+                     "%in: tensor<1x5x5x1xf32>, "
+                     "%k: tensor<1x3x3x1xf32>, "
+                     "%out: tensor<1x3x3x1xf32>) "
+                     "-> tensor<1x3x3x1xf32> {"
+                     " %r = linalg.conv_2d_nhwc_fhwc "
+                     "ins(%in, %k : tensor<1x5x5x1xf32>, "
+                     "tensor<1x3x3x1xf32>) "
+                     "outs(%out : tensor<1x3x3x1xf32>) "
+                     "-> tensor<1x3x3x1xf32>\n"
+                     " return %r : tensor<1x3x3x1xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "generated declaration supplied with template "
+                      "DPS init evidence; segment "
+                      "sizes bind the variadic slots and memoized "
+                      "maps match the derivation, so the "
+                      "declaration-scoped verdict accepts; body "
+                      "mechanisms remain opaque"},
+            {"name": "named-conv-memoized-mismatch",
+             "text": "#map = affine_map<(d0, d1, d2, d3, d4, d5, d6)"
+                     " -> (d0, d1, d2, d6)>\n"
+                     "#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6)"
+                     " -> (d3, d4, d5, d6)>\n"
+                     "#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6)"
+                     " -> (d0, d1, d2, d3)>\n"
+                     '"builtin.module"() ({\n'
+                     '  "func.func"() <{function_type = '
+                     "(tensor<1x5x5x1xf32>, tensor<1x3x3x1xf32>, "
+                     "tensor<1x3x3x1xf32>) -> tensor<1x3x3x1xf32>, "
+                     'sym_name = "f"}> ({\n'
+                     "  ^bb0(%arg0: tensor<1x5x5x1xf32>, "
+                     "%arg1: tensor<1x3x3x1xf32>, "
+                     "%arg2: tensor<1x3x3x1xf32>):\n"
+                     '    %0 = "linalg.conv_2d_nhwc_fhwc"'
+                     "(%arg0, %arg1, %arg2) "
+                     "<{operandSegmentSizes = array<i32: 2, 1>}> ({\n"
+                     "    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):\n"
+                     '      %1 = "arith.mulf"(%arg3, %arg4) '
+                     "<{fastmath = #arith.fastmath<none>}> "
+                     ": (f32, f32) -> f32\n"
+                     '      %2 = "arith.addf"(%arg5, %1) '
+                     "<{fastmath = #arith.fastmath<none>}> "
+                     ": (f32, f32) -> f32\n"
+                     '      "linalg.yield"(%2) : (f32) -> ()\n'
+                     "    }) {linalg.memoized_indexing_maps = "
+                     "[#map, #map1, #map2]} : "
+                     "(tensor<1x5x5x1xf32>, tensor<1x3x3x1xf32>, "
+                     "tensor<1x3x3x1xf32>) -> tensor<1x3x3x1xf32>\n"
+                     '    "func.return"(%0) '
+                     ": (tensor<1x3x3x1xf32>) -> ()\n"
+                     "  }) : () -> ()\n"
+                     "}) : () -> ()\n",
+             "upstream": "reject", "essence": "reject",
+             "declarationEssence": "reject", "class": "none",
+             "ledger": "ir.properties-vs-discardable",
+             "basis": "memoized indexing maps disagree with the "
+                      "maps derived from the declaration and "
+                      "index attributes"},
+            {"name": "named-matmul",
+             "text": "module { func.func @f(%a: tensor<2x3xf32>,"
+                     " %b: tensor<3x4xf32>, %c: tensor<2x4xf32>)"
+                     " -> tensor<2x4xf32> {"
+                     " %r = linalg.matmul ins(%a, %b :"
+                     " tensor<2x3xf32>, tensor<3x4xf32>)"
+                     " outs(%c : tensor<2x4xf32>)"
+                     " -> tensor<2x4xf32>\n"
+                     " return %r : tensor<2x4xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "handwritten declaration supplied; indexing"
+                      " maps without an iterator-types attribute"
+                      " are present semantics, so the"
+                      " declaration-scoped verdict accepts; body"
+                      " mechanisms remain opaque"},
+            {"name": "named-batch-matmul",
+             "text": "module { func.func @f(%a: tensor<2x2x3xf32>,"
+                     " %b: tensor<2x3x4xf32>,"
+                     " %c: tensor<2x2x4xf32>)"
+                     " -> tensor<2x2x4xf32> {"
+                     " %r = linalg.batch_matmul ins(%a, %b :"
+                     " tensor<2x2x3xf32>, tensor<2x3x4xf32>)"
+                     " outs(%c : tensor<2x2x4xf32>)"
+                     " -> tensor<2x2x4xf32>\n"
+                     " return %r : tensor<2x2x4xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "handwritten declaration supplied; the"
+                      " declaration-scoped verdict accepts and"
+                      " body mechanisms remain opaque"},
+            {"name": "named-pooling-nhwc-max",
+             "text": "module { func.func @f("
+                     "%a: tensor<1x5x5x1xf32>, %k: tensor<3x3xf32>,"
+                     " %c: tensor<1x3x3x1xf32>)"
+                     " -> tensor<1x3x3x1xf32> {"
+                     " %r = linalg.pooling_nhwc_max"
+                     " {strides = dense<1> : tensor<2xi64>,"
+                     " dilations = dense<1> : tensor<2xi64>}"
+                     " ins(%a, %k : tensor<1x5x5x1xf32>,"
+                     " tensor<3x3xf32>)"
+                     " outs(%c : tensor<1x3x3x1xf32>)"
+                     " -> tensor<1x3x3x1xf32>\n"
+                     " return %r : tensor<1x3x3x1xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "generated declaration supplied with template "
+                      "DPS init evidence; index"
+                      " attributes and segment sizes bind, so the"
+                      " declaration-scoped verdict accepts; body"
+                      " mechanisms remain opaque"},
+            {"name": "named-pooling-nchw-sum",
+             "text": "module { func.func @f("
+                     "%a: tensor<1x1x5x5xf32>, %k: tensor<3x3xf32>,"
+                     " %c: tensor<1x1x3x3xf32>)"
+                     " -> tensor<1x1x3x3xf32> {"
+                     " %r = linalg.pooling_nchw_sum"
+                     " {strides = dense<1> : tensor<2xi64>,"
+                     " dilations = dense<1> : tensor<2xi64>}"
+                     " ins(%a, %k : tensor<1x1x5x5xf32>,"
+                     " tensor<3x3xf32>)"
+                     " outs(%c : tensor<1x1x3x3xf32>)"
+                     " -> tensor<1x1x3x3xf32>\n"
+                     " return %r : tensor<1x1x3x3xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "generated declaration supplied with template "
+                      "DPS init evidence; the"
+                      " declaration-scoped verdict accepts and"
+                      " body mechanisms remain opaque"},
+            {"name": "named-fill",
+             "text": "module { func.func @f(%a: f32,"
+                     " %c: tensor<4xf32>) -> tensor<4xf32> {"
+                     " %r = linalg.fill ins(%a : f32)"
+                     " outs(%c : tensor<4xf32>)"
+                     " -> tensor<4xf32>\n"
+                     " return %r : tensor<4xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "generated declaration supplied with template "
+                      "DPS init evidence; declared"
+                      " segment sizes bind the scalar input and"
+                      " shaped output runs, so the"
+                      " declaration-scoped verdict accepts; body"
+                      " mechanisms remain opaque"},
+            {"name": "named-softmax",
+             "text": "module { func.func @f(%a: tensor<2x4xf32>,"
+                     " %c: tensor<2x4xf32>) -> tensor<2x4xf32> {"
+                     " %r = linalg.softmax dimension(1)"
+                     " ins(%a : tensor<2x4xf32>)"
+                     " outs(%c : tensor<2x4xf32>)"
+                     " -> tensor<2x4xf32>\n"
+                     " return %r : tensor<2x4xf32> } }",
+             "upstream": "accept", "essence": "unknown",
+             "declarationEssence": "accept", "class": "opaque",
+             "ledger": "dialect.Linalg",
+             "basis": "handwritten declaration supplied; the"
+                      " element-type predicate trait compiles to"
+                      " a decided operand obligation, so the"
+                      " declaration-scoped verdict accepts; body"
+                      " mechanisms remain opaque"},
+        ],
     },
     "math": {
         "ledger": "dialect.Math",
@@ -362,8 +548,9 @@ TEMPLATES = {
              " %b = math.exp %a : f32\n return %b : f32",
              "%a: i32) -> i32 {"
              " %b = math.exp %a : i32\n return %b : i32",
-             "reject", "unknown", "opaque", "ods.cpred-leaves",
-             "floating-point operand constraint is an opaque leaf",
+             "reject", "reject", "none", "ods.term-predicates",
+             "floating-point operand constraint compiles to a term "
+             "predicate",
              '"builtin.module"() ({ "func.func"() <{function_type = '
              '(i32) -> i32, sym_name = "f"}> ({ ^bb0(%arg0: i32): '
              '%0 = "math.exp"(%arg0) <{fastmath = '
@@ -500,35 +687,51 @@ TEMPLATES = {
 }
 
 
-def in_scope_td_files(td_root: Path) -> tuple[list[str], list[str]]:
-    """In-scope files to interpret, plus pass-declaration files.
+def in_scope_td_files(td_root: Path) -> tuple[list[str], list[dict]]:
+    """In-scope files to interpret, plus recorded exclusions.
 
     Pass management is `decision-needed` in `spec/SCOPE.md`; its
-    declaration files are recorded as excluded by that decision, not
-    interpreted and not counted as errors."""
-    files, pass_files = [], []
+    declaration files are excluded by that decision. An umbrella
+    file that only includes other declaration files declares
+    nothing itself; interpreting it would duplicate every included
+    declaration, so it is excluded and its includes are interpreted
+    directly. Exclusions are named with reasons, never silent."""
+    files, excluded = [], []
     for sub in ("mlir/Dialect", "mlir/IR"):
         for path in sorted((td_root / sub).rglob("*.td")):
             rel = str(path.relative_to(td_root))
             if ingest.scope_of(rel) != "in-scope":
                 continue
             if path.name.endswith("Passes.td"):
-                pass_files.append(rel)
-            else:
-                files.append(rel)
-    return files, pass_files
+                excluded.append({"source": rel,
+                                 "reason": "pass-management-decision-needed"})
+                continue
+            text = path.read_text(errors="replace")
+            if not re.search(r"^\s*(def|class)\s", text, re.MULTILINE) \
+                    and re.search(r'^\s*include\s+"', text, re.MULTILINE):
+                excluded.append({"source": rel,
+                                 "reason": "umbrella-include-only"})
+                continue
+            files.append(rel)
+    return files, excluded
 
 
 def generate_cases() -> list[dict]:
     cases = []
     for dialect, template in sorted(TEMPLATES.items()):
+        accepted = dialect in ACCEPTED_VALID
         cases.append({
             "case": f"{dialect}.valid", "dialect": dialect,
             "text": template["valid"], "upstream": "accept",
-            "essence": "unknown", "class": "opaque",
-            "ledger": template["ledger"],
-            "basis": "declarations ingested; dialect C++ mechanisms "
-                     "opaque, so Essence does not accept",
+            "essence": "accept" if accepted else "unknown",
+            "class": "none" if accepted else "opaque",
+            "ledger": ("ir.verifier-floor" if accepted
+                       else template["ledger"]),
+            "basis": ("kernel WF and symbol judgments accept; "
+                      "remaining unmodeled bodies are non-WF scope"
+                      if accepted else
+                      "declarations ingested; dialect C++ mechanisms "
+                      "opaque, so Essence does not accept"),
         })
         for mutation in template["mutations"]:
             (name, find, replace, upstream, essence, cls, ledger,
@@ -543,6 +746,16 @@ def generate_cases() -> list[dict]:
                 "text": template["valid"].replace(find, replace, 1),
                 "upstream": upstream, "essence": essence, "class": cls,
                 "ledger": ledger, "basis": basis, "generic": generic,
+            })
+        for extra in template.get("extra", []):
+            cases.append({
+                "case": f"{dialect}.{extra['name']}",
+                "dialect": dialect, "text": extra["text"],
+                "upstream": extra["upstream"],
+                "essence": extra["essence"], "class": extra["class"],
+                "ledger": extra["ledger"], "basis": extra["basis"],
+                "generic": extra.get("generic"),
+                "declarationEssence": extra.get("declarationEssence"),
             })
     return cases
 
@@ -616,6 +829,13 @@ def run_differential(ledger_entries: list[dict],
             errors.append(
                 f"{case['case']}: computed Essence verdict {essence} "
                 f"!= recorded {case['essence']}")
+        if case.get("declarationEssence") is not None and \
+                kernel["declarationEssence"] != \
+                case["declarationEssence"]:
+            errors.append(
+                f"{case['case']}: computed declaration-scoped "
+                f"verdict {kernel['declarationEssence']} != recorded "
+                f"{case['declarationEssence']}")
         # An upstream verdict other than the recorded one is an
         # unclassified divergence: a defect until reclassified with
         # evidence, never silently re-recorded.
@@ -630,6 +850,7 @@ def run_differential(ledger_entries: list[dict],
         results.append({
             "case": case["case"], "dialect": case["dialect"],
             "upstream": observed, "essence": essence,
+            "declarationEssence": kernel["declarationEssence"],
             "exchangeUnknowns": kernel["exchangeUnknowns"],
             "class": "defect" if defect else case["class"],
             "ledger": case["ledger"], "basis": case["basis"],
@@ -659,6 +880,14 @@ def run_differential(ledger_entries: list[dict],
                 selection["conflictingIdentities"],
             "missingIdentities": selection["missingIdentities"],
             "notExactIdentities": selection["notExactIdentities"],
+            "declarationInexactIdentities":
+                selection["declarationInexactIdentities"],
+            "bodyNotModeledIdentities":
+                selection["bodyNotModeledIdentities"],
+            "wfBodyNotModeledIdentities":
+                selection["wfBodyNotModeledIdentities"],
+            "nonWfBodyNotModeledIdentities":
+                selection["nonWfBodyNotModeledIdentities"],
         },
         "dialectsCovered": sorted({r["dialect"] for r in results}),
         "dialectsExcluded": EXCLUDED,
@@ -701,6 +930,8 @@ def main(argv: list[str]) -> int:
                 return 1
             declarations = json.loads(
                 Path(schemas_path).read_text())["schemas"]
+            declarations, _overlap = \
+                linalg_yaml.merge_generated(declarations, td_root)
     report = run_differential(data["entries"], data.get("snapshot"),
                               declarations)
     print(json.dumps(report, indent=1, sort_keys=True))

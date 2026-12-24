@@ -48,9 +48,13 @@ the judgment, not recorded by the corpus. Declarations supply schema
 structure, attribute-channel separation, region kinds, and
 successor operand segmentation; symbol resolution and callable
 signature agreement are composed into the kernel verdict over the
-elaborated graph. A missing or
-non-`exact` declaration is a named unknown in the kernel and
-blocks acceptance, while definite violations still reject. Without
+elaborated graph. A missing declaration, a declaration-axis inexact
+declaration, and an unmodeled body are separate named unknowns in
+the kernel; each blocks unqualified acceptance, while definite
+violations still reject. The declaration-scoped verdict is reported
+beside the unqualified one: it drops only body-axis unknowns, so its
+acceptance is conformance to captured declarations, never upstream
+well-formedness. Without
 supplied declarations the context is empty and every operation is
 `unknown` at its declaration boundary. The container's
 `NoTerminator` verdict is read from the context's mechanism summary
@@ -720,6 +724,10 @@ def _lean_pred(tree: dict) -> str:
                 f"{_lean_pred(tree['rhs'])})")
     if kind == "neg":
         return f"(.neg {_lean_pred(tree['child'])})"
+    if kind == "concat":
+        return (f"(.concat {_lean_str(tree.get('prefix', ''))} "
+                f"{_lean_str(tree.get('suffix', ''))} "
+                f"{_lean_pred(tree['child'])})")
     return (f"(.substLeaves {_lean_str(tree.get('pattern', ''))} "
             f"{_lean_str(tree.get('replacement', ''))} "
             f"{_lean_pred(tree['child'])})")
@@ -761,8 +769,9 @@ def _lean_decorator(dec: dict) -> str:
         return f"(RawDecorator.unresolved {_lean_str(dec['effect'])})"
     effect_range = ("fullEffect" if dec.get("fullEffect") == "1"
                     else "partialEffect")
-    is_result = "true" if dec.get("isResult") else "false"
-    return (f"(RawDecorator.effect ⟨{is_result}, {int(dec['slot'])}, "
+    channel = dec.get("channel") or (
+        "result" if dec.get("isResult") else "operand")
+    return (f"(RawDecorator.effect ⟨.{channel}, {int(dec['slot'])}, "
             f"⟨.{_EFFECT_KINDS[suffix]}, "
             f"⟨\"ods\", {_lean_str(dec.get('resource', ''))}⟩, "
             f"{stage}, .{effect_range}⟩⟩)")
@@ -780,6 +789,11 @@ def _lean_trait(trait: dict) -> str:
         tree = trait.get("pred") or {"kind": "cPred",
                                       "code": trait["name"]}
         return f"(RawTrait.pred {name} {_lean_pred(tree)})"
+    if kind == "withDependents":
+        dependents = _lean_list([_lean_trait(d)
+                                 for d in trait.get("dependents", [])])
+        return (f"(RawTrait.withDependents {_lean_trait(trait['trait'])} "
+                f"{dependents})")
     if kind == "traitList":
         members = _lean_list([_lean_trait(m)
                               for m in trait.get("members", [])])
@@ -816,6 +830,86 @@ def _lean_trait(trait: dict) -> str:
     return f"(RawTrait.other {name})"
 
 
+def _lean_affine_term(term: dict) -> str:
+    kind = term["kind"]
+    if kind in ("dim", "sym"):
+        return (f"(.ctor .affine ⟨\"builtin\", \"{kind}\"⟩ "
+                f"[(.int {term['index']})])")
+    if kind == "int":
+        return f"(.int {term['value']})"
+    return (f"(.ctor .affine ⟨\"builtin\", \"{kind}\"⟩ "
+            f"[{_lean_affine_term(term['lhs'])}, "
+            f"{_lean_affine_term(term['rhs'])}])")
+
+
+def _lean_map_view(view) -> str:
+    if view is None:
+        return "none"
+    results = _lean_list(
+        [_lean_affine_term(r) for r in view["results"]])
+    return (f"(some ⟨{view['dims']}, {view['syms']}, "
+            f"{results}⟩)")
+
+
+def _lean_scalar_expr(expr: dict) -> str:
+    kind = expr["kind"]
+    if kind == "arg":
+        return f"(.arg {_lean_str(expr['name'])})"
+    if kind == "const":
+        return f"(.const {_lean_str(expr['text'])})"
+    if kind == "index":
+        return f"(.index {expr['dim']})"
+    if kind == "fn":
+        type_var = expr.get("typeVar")
+        lean_type_var = "none" if type_var is None else \
+            f"(some {_lean_str(type_var)})"
+        operands = _lean_list(
+            [_lean_scalar_expr(o) for o in expr.get("operands") or []])
+        return (f"(.fn {_lean_str(expr.get('fnKind') or '')} "
+                f"{_lean_str(expr.get('name') or '')} "
+                f"{lean_type_var} {operands})")
+    raise ValueError(f"unrecognized scalar expression: {expr!r}")
+
+
+def _lean_structured(structured) -> str:
+    """Kernel `Linalg.DeclSemantics` data, or `none` when the
+    declaration carries no captured structured semantics."""
+    if not structured:
+        return "none"
+    args = []
+    for arg in structured["args"]:
+        type_var = arg.get("typeVar")
+        lean_type_var = "none" if type_var is None else \
+            f"(some {_lean_str(type_var)})"
+        default_fn = arg.get("defaultFn")
+        lean_default_fn = "none" if default_fn is None else \
+            f"(some {_lean_str(default_fn)})"
+        indices = _lean_list(
+            [str(i) for i in arg.get("defaultIndices") or []])
+        args.append(
+            f"{{ name := {_lean_str(arg['name'])}, "
+            f"kind := .{arg['kind']}, "
+            f"typeVar := {lean_type_var}, "
+            f"shapeMap := {_lean_map_view(arg.get('shapeMap'))}, "
+            f"indexAttrMap := "
+            f"{_lean_map_view(arg.get('indexAttrMap'))}, "
+            f"defaultIndices := {indices}, "
+            f"defaultFn := {lean_default_fn} }}")
+    maps = _lean_list([
+        f"⟨{m['dims']}, {m['syms']}, "
+        f"{_lean_list([_lean_affine_term(r) for r in m['results']])}⟩"
+        for m in structured["indexingMaps"]])
+    iterators = _lean_list(
+        [f".{i}" for i in structured["iteratorTypes"]])
+    assignments = _lean_list([
+        f"⟨{_lean_str(a['target'])}, "
+        f"{_lean_scalar_expr(a['value'])}⟩"
+        for a in structured["assignments"]])
+    return (f"(some {{ args := {_lean_list(args)}, "
+            f"maps := {maps}, iterators := {iterators}, "
+            f"assignments := {assignments} }})")
+
+
 def lean_raw_decl(schema: dict) -> str:
     """One interpreted declaration (`tools/interpret.py` schema entry)
     as kernel `RawOpDecl` data. The kernel interpretation is the
@@ -845,7 +939,15 @@ def lean_raw_decl(schema: dict) -> str:
         f"{_lean_list([_lean_trait(t) for t in schema['traits']])}, "
         f"{_lean_list([_lean_str(h) for h in schema['hooks']])}, "
         f"{_lean_str(schema['provenance'])}, "
-        f"{_lean_list([_lean_decorator(d) for d in schema.get('decorators', [])])}⟩")
+        f"{_lean_list([_lean_decorator(d) for d in schema.get('decorators', [])])}, "
+        f"{'true' if schema.get('traitsComplete') else 'false'}, "
+        f"{'true' if schema.get('structuredDeclared') else 'false'}, "
+        f"{_lean_structured(schema.get('structured'))}, "
+        f"{'(some ' + _lean_str(schema['dpsInitSlot']) + ')' if schema.get('dpsInitSlot') else 'none'}, "
+        f"{'(some ' + _lean_str(schema['assemblyFormat']) + ')' if schema.get('assemblyFormat') else 'none'}, "
+        f"{'(some ' + _lean_str(schema['extraClassDeclaration']) + ')' if schema.get('extraClassDeclaration') else 'none'}, "
+        f"{'(some ' + _lean_str(schema['extraClassDefinition']) + ')' if schema.get('extraClassDefinition') else 'none'}, "
+        f"{'(some ' + _lean_str(schema['cppClassName']) + ')' if schema.get('cppClassName') else 'none'}⟩")
 
 
 def _op_identities(raw: dict) -> set[str]:
@@ -860,6 +962,70 @@ def _op_identities(raw: dict) -> set[str]:
 
     walk(raw)
     return names
+
+
+# Mirror of Essence.reasonIsBody, for declarations supplied without
+# an exactness record.
+_BODY_REASON_PREFIXES = (
+    "hook:", "cpred-leaf:", "native-trait-contract:",
+    "param-native-trait-contract:", "gen-internal-trait-contract:",
+    "trait-contract-opaque:", "interface-contract-unregistered:",
+    "interface-verify-opaque:", "interface-membership-conditional:",
+    "attribute-default-opaque:", "static-effect-parameters-opaque:",
+    "parameter-default-opaque:", "parameter-hook:",
+)
+
+
+def _exactness(schema: dict) -> dict:
+    if schema.get("exactness"):
+        return schema["exactness"]
+    reasons = schema.get("reasons", [])
+    return {
+        "declaration": "exact" if all(
+            r.startswith(_BODY_REASON_PREFIXES) for r in reasons)
+        else "inexact",
+        "body": "modeled" if not any(
+            r.startswith(_BODY_REASON_PREFIXES) for r in reasons)
+        else "unmodeled",
+    }
+
+
+# Mirror of Essence.bodyReasonBlocksWf: the enumerated non-WF
+# scope (Essence.nonWfBodyReasons plus the attribute-default
+# prefix) does not block WF acceptance; every other body reason
+# blocks, fail-closed.
+_NON_WF_BODY_REASONS = frozenset({
+    "hook:hasFolder", "hook:hasFoldMethod", "hook:hasCanonicalizer",
+    "hook:hasCanonicalizeMethod", "hook:hasCustomAssemblyFormat",
+    "hook:assemblyFormat-custom",
+    "hook:extraClassDeclaration:audited-nonwf",
+    "hook:extraClassDefinition:audited-nonwf",
+    "trait-contract-opaque:RecursiveMemoryEffects",
+    "trait-contract-opaque:RecursivelySpeculatableImplTrait",
+    "interface-contract-unregistered:PromotableRegionOpInterface",
+    "interface-contract-unregistered:PromotableMemOpInterface",
+    "interface-contract-unregistered:DestructurableAccessorOpInterface",
+    "interface-contract-unregistered:AffineMapAccessInterface",
+    "interface-contract-unregistered:AffineReadOpInterface",
+    "interface-contract-unregistered:VectorUnrollOpInterface",
+    "interface-contract-unregistered:InferIntDivisibilityOpInterface",
+    "interface-contract-unregistered:InferIntRangeInterface",
+    "interface-contract-unregistered:ReifyRankedShapedTypeOpInterface",
+    "interface-membership-conditional:SymbolOpInterface",
+})
+
+
+def _body_blocks_wf(schema: dict) -> bool:
+    exactness = schema.get("exactness") or {}
+    if "bodyBlocksWf" in exactness:
+        return bool(exactness["bodyBlocksWf"])
+    body = exactness.get("bodyReasons")
+    if body is None:
+        body = [r for r in schema.get("reasons", [])
+                if r.startswith(_BODY_REASON_PREFIXES)]
+    return any(r not in _NON_WF_BODY_REASONS
+               and not r.startswith("attribute-default-opaque:")
+               for r in body)
 
 
 def select_declarations(declarations: list[dict] | None,
@@ -902,6 +1068,19 @@ def select_declarations(declarations: list[dict] | None,
         "notExactIdentities": sorted(
             f"{s['dialect']}.{s['mnemonic']}" for s in supplied
             if s.get("classification") != "exact"),
+        "declarationInexactIdentities": sorted(
+            f"{s['dialect']}.{s['mnemonic']}" for s in supplied
+            if _exactness(s)["declaration"] != "exact"),
+        "bodyNotModeledIdentities": sorted(
+            f"{s['dialect']}.{s['mnemonic']}" for s in supplied
+            if _exactness(s)["body"] != "modeled"),
+        "wfBodyNotModeledIdentities": sorted(
+            f"{s['dialect']}.{s['mnemonic']}" for s in supplied
+            if _body_blocks_wf(s)),
+        "nonWfBodyNotModeledIdentities": sorted(
+            f"{s['dialect']}.{s['mnemonic']}" for s in supplied
+            if _exactness(s)["body"] != "modeled"
+            and not _body_blocks_wf(s)),
     }
 
 
@@ -916,7 +1095,7 @@ def kernel_verdicts(raws: list[dict | None],
     elaborated."""
     present = [(i, r) for i, r in enumerate(raws) if r is not None]
     results: list[dict] = [
-        {"essence": "unknown",
+        {"essence": "unknown", "declarationEssence": "unknown",
          "exchangeUnknowns": [(failures[i] if failures and failures[i]
                                else "unimportable")]}
         for i, _ in enumerate(raws)]
@@ -932,6 +1111,11 @@ def kernel_verdicts(raws: list[dict | None],
     for i, raw in present:
         lines.append(
             f"#eval (Exchange.verdict exchangeContext "
+            f"(fun _ => .unknown) 64 "
+            f"(exchangeContext.traitVerdict ⟨\"builtin\", \"module\"⟩ "
+            f"WellFormed.noTerminatorTraitId) "
+            f"({lean_raw(raw)} : Exchange.RawRegion), "
+            f"Exchange.declarationVerdict exchangeContext "
             f"(fun _ => .unknown) 64 "
             f"(exchangeContext.traitVerdict ⟨\"builtin\", \"module\"⟩ "
             f"WellFormed.noTerminatorTraitId) "
@@ -952,19 +1136,24 @@ def kernel_verdicts(raws: list[dict | None],
         os.unlink(path)
     if proc.returncode != 0:
         raise RuntimeError(
-            f"kernel verdict computation failed: {proc.stderr[-2000:]}")
+            "kernel verdict computation failed: "
+            f"exit {proc.returncode} "
+            f"stderr {proc.stderr[-2000:]} "
+            f"stdout {proc.stdout[-2000:]}")
     verdicts = re.findall(
-        r"\(Essence\.Verdict\.(\w+),\s*\[(.*?)\]\)", proc.stdout,
-        re.DOTALL)
+        r"\(Essence\.Verdict\.(\w+),\s*Essence\.Verdict\.(\w+),"
+        r"\s*\[(.*?)\]\)", proc.stdout, re.DOTALL)
     if len(verdicts) != len(present):
         raise RuntimeError(
             f"kernel verdict output unparseable: {proc.stdout[-2000:]}")
-    for (i, _), (verdict, unknowns) in zip(present, verdicts):
+    for (i, _), (verdict, declaration_verdict, unknowns) in zip(
+            present, verdicts):
         names = re.findall(
             r"Essence\.Exchange\.Unknown\.(\w+)(?:\s+\"([^\"]*)\")?",
             unknowns)
         results[i] = {
             "essence": verdict,
+            "declarationEssence": declaration_verdict,
             "exchangeUnknowns": [
                 f"{kind}:{site}" if site else kind
                 for kind, site in names],

@@ -9,8 +9,8 @@ here mirrors its rules so ingestion output can be audited without
 running Lean, and any divergence between the two is a bug in this tool.
 
 Structure is exact: slot arities and predicate combinators compile.
-Leaves do not: a C++ predicate, a `SubstLeaves` rewrite, an anonymous
-constraint, a native trait, a hook, an unclassified attribute storage,
+Leaves do not: a C++ predicate, an uncaptured `SubstLeaves` rewrite,
+a native trait, a hook, an unclassified attribute storage,
 an attribute default (an unvalidated C++ expression), or an
 unregistered region kind each produce a named reason and an
 opaque boundary. Attribute presence (`isOptional` / `defaultValue`)
@@ -21,8 +21,12 @@ sized-region predicate (`SizedRegion` / `MinSizedRegion` /
 `MaxSizedRegion` in `OpBase.td`), which compiles to the structured
 block count the kernel records; its bound is the constraint's
 identity, so the anonymous instantiated name does not downgrade.
-`exact`
-requires an empty reason list; the standard is not relaxed to raise the exact count.
+Exactness is two-axis, mirroring `Essence.Exactness`: declaration-exact
+records faithful capture of the declaration (hook and interface
+existence included, as axiomatic inputs), body-modeled records that
+the bodies behind declared names are modeled. Unqualified `exact`
+requires both axes, hence an empty reason list; neither axis is
+relaxed to raise a count.
 
 Each file is parsed in a subprocess because eudsl-tblgen can abort on
 individual files or field accesses; a failing file degrades to a
@@ -50,6 +54,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+import tdparse  # noqa: E402
+
 # Mirror of Essence.coreTraitRegistry: traits with a registered contract
 # do not downgrade; every other native/parameterized/generator-internal
 # trait downgrades by name. Divergence from the kernel registry is a bug.
@@ -62,6 +69,11 @@ REGISTERED_TRAITS = {
     "SameTypeOperands", "SameOperandsAndResultType",
     "SameOperandsShape", "SameOperandsAndResultShape",
     "SameOperandsElementType", "SameOperandsAndResultElementType",
+    "Elementwise", "Scalarizable", "Vectorizable", "Tensorizable",
+    "TokenProducerTrait", "TokenConsumerTrait",
+    "HasParent", "HasAncestor", "ReturnLike",
+    "SymbolName", "SymbolVisibility", "SymbolTable",
+    "AffineScope", "AutomaticAllocationScope", "MemRefsNormalizable",
 }
 # Registered as opaque contracts: the boundary is recorded with an
 # explicit unknown summary contribution, and classification downgrades.
@@ -74,7 +86,116 @@ REGISTERED_INTERFACES = {"ConditionallySpeculatable",
                          "RegionBranchOpInterface",
                          "RegionBranchTerminatorOpInterface",
                          "InParallelOpInterface", "CallOpInterface",
-                         "CallableOpInterface"}
+                         "CallableOpInterface",
+                         "LinalgStructuredInterface",
+                         "DestinationStyleOpInterface", "SymbolOpInterface",
+                         "SymbolUserOpInterface",
+                         "FunctionOpInterface", "RegionKindInterface",
+                         "OpAsmOpInterface", "DLTIQueryOpInterface",
+                         "ArithFastMathInterface",
+                         "ArithIntegerOverflowFlagsInterface",
+                         "ArithRoundingModeInterface",
+                         "ArithNonNegFlagInterface"}
+# Interfaces whose verifier body is modeled by a kernel judgment;
+# registration alone does not dissolve the verify downgrade.
+VERIFY_MODELED_INTERFACES = {"SymbolOpInterface",
+                             "FunctionOpInterface"}
+# Mirror of Essence.modeledVerifierHooks: verifier hooks whose
+# bodies are modeled by kernel judgments, keyed by operation
+# identity and hook name.
+MODELED_VERIFIER_HOOKS = {("func", "func", "hasRegionVerifier"),
+                          ("builtin", "module", "hasVerifier")}
+
+# Mirror of Essence.reasonIsBody: reasons recording a declared name
+# whose body is not modeled. Every other reason is declaration-axis,
+# and an unrecognized reason fails closed onto that axis.
+BODY_REASON_PREFIXES = (
+    "hook:", "cpred-leaf:", "native-trait-contract:",
+    "param-native-trait-contract:", "gen-internal-trait-contract:",
+    "trait-contract-opaque:", "interface-contract-unregistered:",
+    "interface-verify-opaque:", "interface-membership-conditional:",
+    "attribute-default-opaque:", "static-effect-parameters-opaque:",
+    "parameter-default-opaque:", "parameter-hook:",
+)
+
+
+def exactness_of(reasons):
+    """Two-axis exactness from a reason list, mirroring
+    Essence.exactnessOfReasons."""
+    declaration = sorted({r for r in reasons
+                          if not r.startswith(BODY_REASON_PREFIXES)})
+    body = sorted({r for r in reasons
+                   if r.startswith(BODY_REASON_PREFIXES)})
+    return {
+        "declaration": "exact" if not declaration else "inexact",
+        "declarationReasons": declaration,
+        "body": "modeled" if not body else "unmodeled",
+        "bodyReasons": body,
+        "bodyBlocksWf": any(
+            r not in NON_WF_BODY_REASONS
+            and not r.startswith("attribute-default-opaque:")
+            for r in body),
+    }
+
+
+# Mirror of the non-WF scope in Essence.bodyReasonBlocksWf
+# (Essence.nonWfBodyReasons plus the attribute-default prefix):
+# folder, canonicalizer, custom assembly, audited extra-class
+# bodies, attribute defaults, effect summaries, marker traits,
+# and audited analysis interfaces are not WF obligations.
+NON_WF_BODY_REASONS = frozenset({
+    "hook:hasFolder", "hook:hasFoldMethod", "hook:hasCanonicalizer",
+    "hook:hasCanonicalizeMethod", "hook:hasCustomAssemblyFormat",
+    "hook:assemblyFormat-custom",
+    "hook:extraClassDeclaration:audited-nonwf",
+    "hook:extraClassDefinition:audited-nonwf",
+    "trait-contract-opaque:RecursiveMemoryEffects",
+    "trait-contract-opaque:RecursivelySpeculatableImplTrait",
+    "interface-contract-unregistered:PromotableRegionOpInterface",
+    "interface-contract-unregistered:PromotableMemOpInterface",
+    "interface-contract-unregistered:DestructurableAccessorOpInterface",
+    "interface-contract-unregistered:AffineMapAccessInterface",
+    "interface-contract-unregistered:AffineReadOpInterface",
+    "interface-contract-unregistered:VectorUnrollOpInterface",
+    "interface-contract-unregistered:InferIntDivisibilityOpInterface",
+    "interface-contract-unregistered:InferIntRangeInterface",
+    "interface-contract-unregistered:ReifyRankedShapedTypeOpInterface",
+    "interface-membership-conditional:SymbolOpInterface",
+})
+
+# Mirror of Essence.extraClassWfNames.
+EXTRA_CLASS_WF_NAMES = frozenset({
+    "areTypesCompatible", "isCompatibleReturnTypes",
+    "getSuccessorOperands", "getSuccessorRegions",
+    "getEntrySuccessorOperands", "getRegionInvocationBounds",
+    "getCallableForCallee",
+})
+
+
+def extra_class_audit_reason(field: str, text: str) -> str:
+    """Mirror of Essence.extraClassAuditReason: conservative
+    syntactic audit of captured extra-class text. Unauditable
+    constructs and WF-relevant member names block by name; other
+    text is a non-WF body unknown."""
+    import re
+    stripped = re.sub(
+        r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', " ", text,
+        flags=re.S)
+    idents = re.findall(r"[A-Za-z0-9_]+", stripped)
+    for ident in idents:
+        if ident.startswith("verify") or ident in EXTRA_CLASS_WF_NAMES:
+            return f"hook:{field}:wf:{ident}"
+    macro_like = any(
+        len(i) > 2
+        and all(c.isupper() or c.isdigit() or c == "_" for c in i)
+        and any(c.isupper() for c in i)
+        for i in idents)
+    if ("#" in stripped or macro_like or any(
+            i in ("typedef", "template", "friend", "operator")
+            for i in idents)):
+        return f"hook:{field}:unaudited"
+    return f"hook:{field}:audited-nonwf"
+
 
 HOOK_FIELDS = (
     "hasVerifier", "hasRegionVerifier", "hasFolder", "hasCanonicalizer",
@@ -122,10 +243,23 @@ def _pred_tree_uncached(record) -> dict:
             return binarize("or", children)
         if "Neg" in supers and len(children) == 1:
             return {"kind": "neg", "child": children[0]}
-        # SubstLeaves and Concat rewrite leaf text; neither compiles
-        # without interpreting the rewrite.
-        return {"kind": "substLeaves",
-                "pattern": supers[-1] if supers else "combined",
+        # SubstLeaves rewrites leaf text by plain substitution
+        # (`Constraints.td`): pattern and replacement are declaration
+        # fields, captured so the kernel can apply the rewrite. Concat
+        # records no pattern and stays opaque by name.
+        if "pattern" in values:
+            return {"kind": "substLeaves",
+                    "pattern": str(record.get_value("pattern")).strip('"'),
+                    "replacement":
+                        str(record.get_value("replacement")).strip('"'),
+                    "child": binarize("and", children)}
+        if "prefix" in values:
+            # Concat prepends/appends plain text (`Constraints.td`).
+            return {"kind": "concat",
+                    "prefix": str(record.get_value("prefix")).strip('"'),
+                    "suffix": str(record.get_value("suffix")).strip('"'),
+                    "child": binarize("and", children)}
+        return {"kind": "substLeaves", "pattern": "",
                 "replacement": "", "child": binarize("and", children)}
     if "predExpr" in values:
         return {"kind": "cPred",
@@ -142,19 +276,248 @@ def binarize(kind: str, children: list[dict]) -> dict:
     return tree
 
 
+def _subst_leaves(tree: dict) -> dict:
+    """Apply one SubstLeaves/Concat rewrite to leaf text. Inner
+    rewrites resolve first: a SubstLeaves inside a Concat rewrites
+    the leaf, then the concat wraps it, so the concat's own text
+    is not substituted (the ShapedContainerType lambda suffix
+    keeps $_self)."""
+    def rewrite(code: str) -> str:
+        if tree["kind"] == "concat":
+            return tree["prefix"] + code + tree["suffix"]
+        return code.replace(tree["pattern"], tree["replacement"])
+    def go(node: dict) -> dict:
+        kind = node["kind"]
+        if kind == "cPred":
+            return {"kind": "cPred", "code": rewrite(node["code"])}
+        if kind in ("and", "or"):
+            return {"kind": kind, "lhs": go(node["lhs"]),
+                    "rhs": go(node["rhs"])}
+        if kind == "neg":
+            return {"kind": "neg", "child": go(node["child"])}
+        if kind == "concat" or node.get("pattern"):
+            return go(_subst_leaves(node))
+        return {**node, "child": go(node["child"])}
+    return go(tree["child"])
+
+
+# Mirror of Essence.TermPred / Essence.parseTermPred: compilable
+# CPred leaf families recognized by exact text reconstruction.
+# Interface classes are absent by design: membership is
+# registration, not constructor identity, so those leaves stay
+# opaque on both sides.
+_REGISTERED_CLASSES = {
+    "::mlir::FloatType", "::mlir::IndexType", "::mlir::IntegerType",
+    "::mlir::NoneType", "::mlir::FunctionType", "::mlir::TupleType",
+    "::mlir::ComplexType", "::mlir::TokenType", "::mlir::TensorType",
+    "::mlir::RankedTensorType", "::mlir::UnrankedTensorType",
+    "::mlir::VectorType", "::mlir::FixedVectorType",
+    "::mlir::ScalableVectorType", "::mlir::MemRefType",
+    "::mlir::UnrankedMemRefType", "::mlir::BaseMemRefType",
+    "::mlir::ShapedType", "::mlir::IntegerAttr", "::mlir::FloatAttr",
+    "::mlir::BoolAttr", "::mlir::UnitAttr", "::mlir::StringAttr",
+    "::mlir::ArrayAttr", "::mlir::DictionaryAttr",
+    "::mlir::AffineMapAttr", "::mlir::SymbolRefAttr",
+    "::mlir::FlatSymbolRefAttr", "::mlir::TypeAttr",
+    "::mlir::DenseI32ArrayAttr", "::mlir::DenseI64ArrayAttr",
+    "::mlir::DenseBoolArrayAttr", "::mlir::DenseElementsAttr",
+    "::mlir::DenseIntElementsAttr", "::mlir::Type",
+    # Definite-instance interface fragments (kernel accepts known
+    # implementers, unknown otherwise, never rejects).
+    "::mlir::TypedAttr", "::mlir::ub::PoisonAttrInterface",
+    "::mlir::bufferization::TensorLikeType",
+    "::mlir::bufferization::BufferLikeType",
+    "::mlir::DLTIQueryInterface",
+    "::mlir::arith::RoundingModeAttr",
+    "::mlir::arith::CmpFPredicateAttr",
+    "::mlir::arith::CmpIPredicateAttr",
+    "::mlir::arith::FastMathFlagsAttr",
+    "::mlir::arith::IntegerOverflowFlagsAttr",
+    "mlir::smt::BitVectorType", "mlir::smt::BoolType",
+    "mlir::smt::IntType", "mlir::smt::ArrayType",
+    "::mlir::async::ValueType", "::mlir::async::TokenType",
+    "::mlir::async::GroupType", "::mlir::async::CoroIdType",
+    "::mlir::async::CoroHandleType", "::mlir::async::CoroStateType",
+    "::mlir::shape::ShapeType", "::mlir::shape::SizeType",
+    "::mlir::shape::WitnessType", "::mlir::shape::ValueShapeType",
+    "::mlir::ptr::PtrType", "::mlir::ptr::PtrMetadataType",
+    "::mlir::transform::OperationType",
+    "::mlir::transform::AnyValueType", "::mlir::transform::AnyOpType",
+    "::mlir::transform::AffineMapParamType",
+}
+
+
+def _strip_outer_parens(code: str) -> str:
+    if code.startswith("(") and code.endswith(")"):
+        depth = 0
+        for i, char in enumerate(code):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0 and i < len(code) - 1:
+                    return code
+        if depth == 0:
+            return code[1:-1]
+    return code
+
+
+def _between(pre: str, suf: str, code: str) -> str | None:
+    if code.startswith(pre) and code.endswith(suf) and \
+            len(code) >= len(pre) + len(suf):
+        return code[len(pre):len(code) - len(suf) if suf else None]
+    return None
+
+
+def term_pred_of(code: str, self_name: str = "$_self",
+                 fuel: int = 64) -> bool:
+    """Whether Essence.parseTermPred recognizes this leaf."""
+    if fuel == 0:
+        return False
+    code = _strip_outer_parens(_strip_outer_parens(
+        re.sub(r"\s+", " ", code).strip()))
+    # Negation inside a projection lambda
+    # (`!elementType.isInteger(0)`), only when the inner leaf
+    # compiles; `!llvm::is_contained(...)` is handled below.
+    if code.startswith("!") and \
+            term_pred_of(code[1:], self_name, fuel - 1):
+        return True
+    inner = _between(
+        "[](::mlir::Type elementType) { return ",
+        "; }(::llvm::cast<::mlir::ShapedType>($_self)"
+        ".getElementType())", code)
+    if inner is not None:
+        return term_pred_of(inner, "elementType", fuel - 1)
+    inner = _between(
+        "::llvm::all_of(::llvm::cast<::mlir::ArrayAttr>(attr), "
+        "[&](::mlir::Attribute attr) { return attr && (",
+        "); })", code)
+    if inner is None:
+        inner = _between(
+            f"::llvm::all_of(::llvm::cast<::mlir::ArrayAttr>"
+            f"({self_name}), [&]"
+            "(::mlir::Attribute attr) { return attr && (",
+            "); })", code)
+    if inner is not None:
+        return term_pred_of(inner, "attr", fuel - 1)
+    for suffix in (f">({self_name})",
+                   f">(::llvm::cast<::mlir::ComplexType>({self_name})"
+                   ".getElementType())",
+                   f">(::llvm::cast<::mlir::TypeAttr>({self_name})"
+                   ".getValue())",
+                   f">(::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                   ".getType())"):
+        class_name = _between("::llvm::isa<", suffix, code)
+        if class_name is not None:
+            return class_name in _REGISTERED_CLASSES
+    if code in (f"{self_name}.isSignlessInteger()",
+                f"{self_name}.isSignedInteger()",
+                f"{self_name}.isUnsignedInteger()",
+                f"{self_name}.isSignlessIntOrIndex()",
+                f"{self_name}.hasTrait<::mlir::ValueSemantics>()",
+                f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getValue().isStrictlyPositive()",
+                f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getValue().isPowerOf2()",
+                f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getValue().isNegative()",
+                f"::llvm::cast<::mlir::ShapedType>({self_name})"
+                ".hasRank()",
+                f"::llvm::cast<::mlir::ShapedType>({self_name})"
+                ".hasStaticShape()",
+                f"::llvm::cast<::mlir::VectorType>({self_name})"
+                ".getScalableDims().back()",
+                "!llvm::is_contained(::llvm::cast<::mlir::VectorType>"
+                f"({self_name}).getScalableDims().drop_back(), true)",
+                f"::llvm::cast<::mlir::VectorType>({self_name})"
+                ".allDimsScalable()"):
+        return True
+    for pre in (f"{self_name}.isSignlessInteger(",
+                f"{self_name}.isSignedInteger(",
+                f"{self_name}.isUnsignedInteger(",
+                f"{self_name}.isInteger(",
+                f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getType().isSignlessInteger(",
+                f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getType().isUnsignedInteger(",
+                f"::llvm::cast<::mlir::DenseIntElementsAttr>"
+                f"({self_name}).getType().getElementType()"
+                ".isSignlessInteger(",
+                f"::llvm::cast<::mlir::DenseIntElementsAttr>"
+                f"({self_name}).getType().getElementType()"
+                ".isInteger("):
+        width = _between(pre, ")", code)
+        if width is not None:
+            return width.isdigit()
+    for pre in (f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getInt() >= ",
+                f"::llvm::cast<::mlir::IntegerAttr>({self_name})"
+                ".getInt() <= "):
+        bound = _between(pre, "", code)
+        if bound is not None:
+            return re.fullmatch(r"-?\d+", bound) is not None
+    dims = _between(
+        f"::llvm::cast<::mlir::DenseIntElementsAttr>({self_name})"
+        ".getType().getShape() == ::mlir::ArrayRef<int64_t>({",
+        "})", code)
+    if dims is not None:
+        return dims == "" or all(
+            re.fullmatch(r"-?\d+", d) for d in dims.split(", "))
+    for op in (" == ", " >= ", " <= ", " > "):
+        count = _between(
+            f"::llvm::cast<::mlir::ArrayAttr>({self_name})"
+            f".size(){op}", "", code)
+        if count is not None:
+            return count.isdigit()
+    nth = ("::llvm::cast<::mlir::IntegerAttr>("
+           f"::llvm::cast<::mlir::ArrayAttr>({self_name})[")
+    if code.startswith(nth):
+        rest = code[len(nth):]
+        for op in (" == ", " >= ", " <= "):
+            parts = rest.split(f"]).getInt(){op}")
+            if len(parts) == 2:
+                return parts[0].isdigit() and \
+                    re.fullmatch(r"-?\d+", parts[1]) is not None
+        return False
+    for cls in ("ShapedType", "VectorType"):
+        for op in (" == ", " >= ", " > "):
+            rank = _between(
+                f"::llvm::cast<::mlir::{cls}>({self_name})"
+                f".getRank(){op}", "", code)
+            if rank is not None:
+                return rank.isdigit()
+    return False
+
+
+def _negated_term_pred(code: str) -> bool:
+    """Mirror of Essence.parseTermPredFormula negation."""
+    stripped = _strip_outer_parens(_strip_outer_parens(
+        re.sub(r"\s+", " ", code).strip()))
+    return stripped.startswith("!") and \
+        term_pred_of(stripped[1:])
+
+
 def pred_reasons(owner: str, tree: dict) -> list[str]:
     kind = tree["kind"]
     if kind == "cPred":
         # ODS emits `CPred` leaves parenthesized (`predExpr` in
         # Constraints.td), so both spellings are the constant leaves.
-        return [] if tree["code"] in ("true", "(true)", "false",
-                                      "(false)") else \
+        return [] if (tree["code"] in ("true", "(true)", "false",
+                                      "(false)",
+                                      "::llvm::isa<::mlir::TokenType>"
+                                      "($_self)",
+                                      "(::llvm::isa<::mlir::TokenType>"
+                                      "($_self))") or \
+            term_pred_of(tree["code"]) or
+            _negated_term_pred(tree["code"])) else \
             [f"cpred-leaf:{owner}"]
     if kind in ("and", "or"):
         return pred_reasons(owner, tree["lhs"]) + \
             pred_reasons(owner, tree["rhs"])
     if kind == "neg":
         return pred_reasons(owner, tree["child"])
+    if tree["kind"] == "concat" or tree.get("pattern"):
+        return pred_reasons(owner, _subst_leaves(tree))
     return [f"subst-leaves:{owner}"] + pred_reasons(owner, tree["child"])
 
 
@@ -203,6 +566,11 @@ _ALL_MATCH_OPERATORS = {
     "AllTypesMatch": (
         "$",
         lambda name: "$" + name + ".getType()"),
+    "SameInputOutputTensorDims": (
+        "(::llvm::isa<::mlir::TensorType>($",
+        lambda name: "(::llvm::isa<::mlir::TensorType>($" + name +
+        ".getType()) ? ::llvm::cast<::mlir::TensorType>($" + name +
+        ".getType()).getShape() : ::llvm::ArrayRef<int64_t>{})"),
 }
 
 _VARIADIC_ALL_MATCH_OPERATORS = {
@@ -256,6 +624,102 @@ def all_match_of(code: str) -> tuple[str, list[str]] | None:
     return None
 
 
+# Mirror of Essence.parseTypesMatchWith: identity and element
+# transforms over shaped/complex container classes, exact text
+# reconstruction from the two slot names.
+_TYPES_MATCH_ELEMENT_CLASSES = (
+    "MemRefType", "TensorType", "ComplexType", "ShapedType",
+    "VectorType", "RankedTensorType", "BaseMemRefType")
+
+
+def types_match_of(code: str) -> bool:
+    if code.startswith(
+            "(::mlir::bufferization::detail::"
+            "typesMatchAfterBufferization($_op, $"):
+        rest = code.split("($_op, $", 1)[1]
+        names = []
+        for segment in rest.split("$"):
+            name = ""
+            for char in segment:
+                if char.isalnum() or char == "_":
+                    name += char
+                else:
+                    break
+            names.append(name)
+        return len(names) == 2 and all(names) and code == (
+            "(::mlir::bufferization::detail::"
+            f"typesMatchAfterBufferization($_op, ${names[0]}, "
+            f"${names[1]}))")
+    names = []
+    for segment in code.split("$")[1:]:
+        name = ""
+        for char in segment:
+            if char.isalnum() or char == "_":
+                name += char
+            else:
+                break
+        names.append(name)
+    if len(names) != 2 or not all(names):
+        return False
+    lhs, rhs = names
+    if code == (f"(std::equal_to<>()(${lhs}.getType(), "
+                f"${rhs}.getType()))"):
+        return True
+    casts = [f"::llvm::cast<{cls}>" for cls in
+             _TYPES_MATCH_ELEMENT_CLASSES] + \
+        [f"cast<{cls}>" for cls in _TYPES_MATCH_ELEMENT_CLASSES] + \
+        [f"::llvm::cast<::mlir::{cls}>" for cls in
+         _TYPES_MATCH_ELEMENT_CLASSES]
+    return any(
+        code == (f"(std::equal_to<>()({cast}"
+                 f"(${lhs}.getType()).getElementType(), "
+                 f"${rhs}.getType()))")
+        for cast in casts)
+
+
+# Mirror of Essence.parseOperandElementSameAs: the
+# `TCopVTEtIsSameAs<i, j>` predicate tree (`OpBase.td`) recognized by
+# exact reconstruction — count guard, two shaped-type conjuncts, and
+# the element-type equality leaf for the same indices. A look-alike
+# tree stays opaque.
+def _operand_shaped_index(tree: dict) -> int | None:
+    if tree.get("kind") != "substLeaves" or \
+            tree.get("pattern") != "$_self":
+        return None
+    child = tree.get("child") or {}
+    if child.get("kind") != "cPred" or child.get("code") != \
+            "(::llvm::isa<::mlir::ShapedType>($_self))":
+        return None
+    match = re.fullmatch(
+        r"\$_op\.getOperand\((\d+)\)\.getType\(\)",
+        tree.get("replacement") or "")
+    return int(match.group(1)) if match else None
+
+
+def operand_element_same_as_of(tree: dict) -> tuple[int, int] | None:
+    try:
+        equality = tree["rhs"]["code"]
+        shaped_rhs = tree["lhs"]["rhs"]
+        shaped_lhs = tree["lhs"]["lhs"]["rhs"]
+        guard = tree["lhs"]["lhs"]["lhs"]["code"]
+        if tree["kind"] != "and" or tree["lhs"]["kind"] != "and" or \
+                tree["lhs"]["lhs"]["kind"] != "and":
+            return None
+    except (KeyError, TypeError):
+        return None
+    i = _operand_shaped_index(shaped_lhs)
+    j = _operand_shaped_index(shaped_rhs)
+    if i is None or j is None:
+        return None
+    if guard != f"($_op.getNumOperands() > {max(i, j)})":
+        return None
+    if equality != (
+            f"(::mlir::getElementTypeOrSelf($_op.getOperand({i})) == "
+            f"::mlir::getElementTypeOrSelf($_op.getOperand({j})))"):
+        return None
+    return i, j
+
+
 def arity_of(named) -> str:
     if named.is_variadic_of_variadic():
         return "variadicOfVariadic"
@@ -280,8 +744,6 @@ def slot_of(named) -> tuple[dict, list[str]]:
     constraint = named.constraint
     tree = constraint_tree(constraint)
     reasons = pred_reasons(constraint.get_def_name(), tree)
-    if constraint.get_def_name().startswith("anonymous_"):
-        reasons.append(f"anonymous-constraint:{named.name}")
     if arity_of(named) == "variadicOfVariadic":
         reasons.append(f"segment-attr-unresolved:{named.name}")
     return {
@@ -291,7 +753,95 @@ def slot_of(named) -> tuple[dict, list[str]]:
     }, reasons
 
 
-def classify_trait(trait) -> tuple[dict, list[str]]:
+def _placement_of(params: str):
+    """Mirror of Essence.parsePlacement: instantiated HasParent /
+    HasAncestor trait text naming parent classes."""
+    import re
+    m = re.fullmatch(r"Has(Parent|Ancestor)<(.+)>::Impl", params)
+    if not m:
+        return None
+    classes = [c.strip() for c in m.group(2).split(",")]
+    if not classes or any(
+            not re.fullmatch(r"[A-Za-z0-9_:]+", c) for c in classes):
+        return None
+    return m.group(1), classes
+
+
+def _qualify_placement_traits(traits: list, namespace: str) -> list:
+    """Qualify placement class names against the owning operation's
+    C++ namespace. `HasParent<"ExecuteOp">` in the async dialect
+    names `::mlir::async::ExecuteOp`: the generated trait text is
+    resolved in the operation's namespace, so an unqualified class
+    is namespace-relative and a partially qualified one resolves
+    under `::mlir`. Capturing the TableGen def name instead
+    (`Async_ExecuteOp`) is not the generated class name and would
+    reject a correctly placed instance."""
+    out = []
+    for entry in traits:
+        entry = dict(entry)
+        if entry.get("kind") == "paramNative":
+            placement = _placement_of(entry.get("params", ""))
+            if placement is not None:
+                kind, classes = placement
+                qualified = []
+                for cls in classes:
+                    if cls.startswith("::"):
+                        qualified.append(cls)
+                    elif "::" in cls:
+                        qualified.append(f"::mlir::{cls}")
+                    elif namespace:
+                        qualified.append(f"{namespace}::{cls}")
+                    else:
+                        qualified.append(cls)
+                entry["params"] = \
+                    f"Has{kind}<{', '.join(qualified)}>::Impl"
+        for key in ("members", "dependents"):
+            if key in entry:
+                entry[key] = _qualify_placement_traits(
+                    entry[key], namespace)
+        if "trait" in entry:
+            entry["trait"] = _qualify_placement_traits(
+                [entry["trait"]], namespace)[0]
+        out.append(entry)
+    return out
+
+
+def classify_trait(trait, _path: tuple = ()) -> tuple[dict, list[str]]:
+    """Classify one trait and capture its dependent traits
+    (`dependentTraits` in `OpBase.td` / `Interfaces.td`) recursively:
+    they are generated into the operation definition alongside the
+    trait, so trait absence is determined only when they are
+    recorded. A dependency cycle or unreadable field degrades to an
+    unclassified entry, which keeps absence undetermined."""
+    entry, reasons = _classify_trait(trait, _path)
+    values = trait.get_values()
+    if "dependentTraits" not in values:
+        return entry, reasons
+    # An unset or empty dependent list needs no capture; accessing it
+    # as a def list can abort in the binding, so check the printed
+    # form first (the same guard other optional fields use).
+    if str(trait.get_value("dependentTraits")).strip() in ("", "?", "[]"):
+        return entry, reasons
+    tname = trait.get_name()
+    if tname in _path:
+        return {"kind": "other", "name": tname}, \
+            reasons + [f"dependent-trait-cycle:{tname}"]
+    try:
+        dependents = []
+        for dep in trait.get_value_as_list_of_defs("dependentTraits"):
+            dep_entry, dep_reasons = classify_trait(dep, _path + (tname,))
+            dependents.append(dep_entry)
+            reasons += dep_reasons
+    except Exception:
+        return {"kind": "other", "name": tname}, \
+            reasons + [f"dependent-traits-unreadable:{tname}"]
+    if not dependents:
+        return entry, reasons
+    return {"kind": "withDependents", "name": tname, "trait": entry,
+            "dependents": dependents}, reasons
+
+
+def _classify_trait(trait, _path: tuple = ()) -> tuple[dict, list[str]]:
     """Classify one ODS trait record by official trait class, mirroring
     Essence.compileTrait against the core registry. Predicate traits
     compile their predicate; trait lists recurse memberwise; native,
@@ -303,7 +853,12 @@ def classify_trait(trait) -> tuple[dict, list[str]]:
     if "TraitList" in supers and "traits" in values:
         members, reasons = [], []
         for member in trait.get_value_as_list_of_defs("traits"):
-            entry, rs = classify_trait(member)
+            entry, rs = classify_trait(member, _path)
+            if tname == "ReturnLike" and entry["kind"] == "native":
+                # The list name is the identity of the anonymous
+                # native member (mirror of Essence.compileTrait).
+                entry = {"kind": "native", "name": "ReturnLike"}
+                rs = []
             members.append(entry)
             reasons += rs
         return {"kind": "traitList", "name": tname,
@@ -353,7 +908,7 @@ def classify_trait(trait) -> tuple[dict, list[str]]:
         reasons = []
         if iname not in REGISTERED_INTERFACES:
             reasons.append(f"interface-contract-unregistered:{iname}")
-        if has_verify:
+        if has_verify and iname not in VERIFY_MODELED_INTERFACES:
             reasons.append(f"interface-verify-opaque:{iname}")
         if conditional:
             reasons.append(f"interface-membership-conditional:{iname}")
@@ -370,7 +925,10 @@ def classify_trait(trait) -> tuple[dict, list[str]]:
                 tree = pred_tree(trait.get_value_as_def("predicate"))
                 reasons = pred_reasons(tname, tree)
                 if tree["kind"] == "cPred" and \
-                        all_match_of(tree["code"]) is not None:
+                        (all_match_of(tree["code"]) is not None or
+                         types_match_of(tree["code"])):
+                    reasons = []
+                if operand_element_same_as_of(tree) is not None:
                     reasons = []
             except Exception:
                 pass
@@ -378,6 +936,9 @@ def classify_trait(trait) -> tuple[dict, list[str]]:
     if "ParamNativeOpTrait" in supers or "ParamNativeTrait" in supers:
         params = str(trait.get_value("trait")).strip() \
             if "trait" in values else ""
+        if _placement_of(params) is not None:
+            return {"kind": "paramNative", "name": tname,
+                    "params": params}, []
         if tname in REGISTERED_TRAITS:
             return {"kind": "paramNative", "name": tname,
                     "params": params}, []
@@ -608,6 +1169,7 @@ def term_decl_of(rec, sort: str, rel: str) -> dict:
         "baseCppClass": base, "params": params, "traits": traits,
         "hooks": hooks, "provenance": rel,
         "classification": "exact" if not reasons else "opaque-boundary",
+        "exactness": exactness_of(reasons),
         "reasons": sorted(set(reasons)),
     }
 
@@ -655,6 +1217,7 @@ def enum_decl_of(rec, rel: str) -> dict:
         "bitEnum": "BitEnumBase" in supers,
         "cases": cases, "hooks": hooks, "provenance": rel,
         "classification": "exact" if not reasons else "opaque-boundary",
+        "exactness": exactness_of(reasons),
         "reasons": sorted(set(reasons)),
     }
 
@@ -663,7 +1226,8 @@ def terms_worker(td_root: str, rel: str, only: str | None = None) -> int:
     import eudsl_tblgen as tblgen
 
     keeper = tblgen.RecordKeeper()
-    keeper.parse_td(str(Path(td_root) / rel), [td_root])
+    keeper.parse_td(str(Path(td_root) / rel),
+                    tdparse.include_dirs(td_root, rel))
     defs = keeper.get_defs()
     _DEFS.update(defs)
     classes = keeper.get_classes()
@@ -701,14 +1265,33 @@ def _trait_names(entries: list[dict]) -> set[str]:
     for entry in entries:
         names.add(entry["name"])
         names |= _trait_names(entry.get("members", []))
+        names |= _trait_names(entry.get("dependents", []))
+        if "trait" in entry:
+            names |= _trait_names([entry["trait"]])
     return names
+
+
+def _traits_complete(entries: list[dict]) -> bool:
+    """Mirror of the kernel absence gate: every trait classified
+    (no `other` entry at any depth, dependent traits included)."""
+    for entry in entries:
+        if entry["kind"] == "other":
+            return False
+        if not _traits_complete(entry.get("members", [])):
+            return False
+        if not _traits_complete(entry.get("dependents", [])):
+            return False
+        if "trait" in entry and not _traits_complete([entry["trait"]]):
+            return False
+    return True
 
 
 _EFFECT_SUFFIXES = {"Allocate", "Free", "Read", "Write"}
 
 
 def decorators_of(rec, operand_names: list[str],
-                  result_names: list[str]) -> tuple[list[dict], list[str]]:
+                  result_names: list[str],
+                  attribute_names: list[str] = ()) -> tuple[list[dict], list[str]]:
     """Per-value argument/result decorators from the `arguments` /
     `results` dags. The eudsl `Operator.get_arg_decorators` binding
     returns an unbound iterator type, so decorators are read from the
@@ -742,14 +1325,23 @@ def decorators_of(rec, operand_names: list[str],
                 suffix = effect.rsplit("::", 1)[-1]
                 params = str(drec.get_value("parameters")).strip() \
                     if "parameters" in dvals else ""
-                if arg_name not in names or suffix not in _EFFECT_SUFFIXES \
+                if is_result:
+                    channel, slot_names = "result", result_names
+                elif arg_name in operand_names:
+                    channel, slot_names = "operand", operand_names
+                elif arg_name in attribute_names:
+                    channel, slot_names = "attribute", attribute_names
+                else:
+                    channel, slot_names = None, []
+                if channel is None or suffix not in _EFFECT_SUFFIXES \
                         or params not in ("", "?"):
                     entries.append({"unresolved": dname})
                     reasons.append(f"decorator-unresolved:{dname}")
                     continue
                 entries.append({
+                    "channel": channel,
                     "isResult": is_result,
-                    "slot": names.index(arg_name),
+                    "slot": slot_names.index(arg_name),
                     "effect": effect,
                     "resource": str(drec.get_value("resource"))
                     if "resource" in dvals else "",
@@ -761,11 +1353,36 @@ def decorators_of(rec, operand_names: list[str],
     return entries, reasons
 
 
+def dps_init_slot(extra_class_declaration, operand_names):
+    """The operand slot designated by an exact `getDpsInitsMutable`
+    definition returning that slot's mutable range, or None.
+
+    Only the exact definition shape is declaration evidence: a
+    differently shaped body, several definitions, or an accessor
+    naming no unique declared slot supplies nothing. A slot merely
+    named like an output is never evidence.
+    """
+    if not extra_class_declaration:
+        return None
+    returns = re.findall(
+        r"getDpsInitsMutable\s*\(\s*\)\s*\{\s*return\s+"
+        r"get([A-Z][A-Za-z0-9_]*)Mutable\s*\(\s*\)\s*;\s*\}",
+        extra_class_declaration)
+    if len(returns) != 1:
+        return None
+    accessor = returns[0]
+    matches = [name for name in operand_names
+               if "".join(part[:1].upper() + part[1:]
+                          for part in name.split("_")) == accessor]
+    return matches[0] if len(matches) == 1 else None
+
+
 def worker(td_root: str, rel: str, only: str | None = None) -> int:
     import eudsl_tblgen as tblgen
 
     keeper = tblgen.RecordKeeper()
-    keeper.parse_td(str(Path(td_root) / rel), [td_root])
+    keeper.parse_td(str(Path(td_root) / rel),
+                    tdparse.include_dirs(td_root, rel))
     defs = keeper.get_defs()
     _DEFS.update(defs)
     classes = keeper.get_classes()
@@ -809,8 +1426,6 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
             attr = named.attr
             tree = constraint_tree(attr)
             reasons += pred_reasons(attr.get_def_name(), tree)
-            if attr.get_def_name().startswith("anonymous_"):
-                reasons.append(f"anonymous-constraint:{named.name}")
             storage = ("inherentProperty" if named.name in property_names
                        else "inherentAttribute")
             # Presence mirrors the two independent ODS `Attr` fields:
@@ -846,17 +1461,28 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
             })
         traits = []
         present = set(rec.get_values())
-        if "traits" in present:
+        traits_complete = "traits" in present
+        if traits_complete:
             for trait in rec.get_value_as_list_of_defs("traits"):
                 entry, rs = classify_trait(trait)
                 traits.append(entry)
                 reasons += rs
-        # Region kind is supplied only by a registered contract that
-        # determines it (`HasOnlyGraphRegion`); absence determines
-        # nothing, since RegionKindInterface may be implemented in
-        # C++ without an ODS declaration.
-        region_kind = ("graph" if "HasOnlyGraphRegion"
-                       in _trait_names(traits) else None)
+            traits_complete = _traits_complete(traits)
+            traits = _qualify_placement_traits(
+                traits, op.get_cpp_namespace())
+        # Region kind from declaration evidence, mirroring
+        # Essence.regionKindEvidence: a graph trait determines graph;
+        # a complete closed trait list claiming no
+        # RegionKindInterface determines SSACFG by the upstream
+        # registered-op rule (`RegionKindInterface.h`); otherwise
+        # unknown, never defaulted.
+        trait_names = _trait_names(traits)
+        if "HasOnlyGraphRegion" in trait_names:
+            region_kind = "graph"
+        elif traits_complete and "RegionKindInterface" not in trait_names:
+            region_kind = "ssacfg"
+        else:
+            region_kind = None
         regions = []
         for i in range(op.get_num_regions()):
             named = op.get_region(i)
@@ -873,9 +1499,6 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
             if bound is None:
                 reasons += pred_reasons(
                     named.constraint.get_def_name(), tree)
-                if named.constraint.get_def_name().startswith(
-                        "anonymous_"):
-                    reasons.append(f"anonymous-constraint:{named.name}")
             if region_kind is None:
                 reasons.append(f"region-kind-unregistered:{named.name}")
         successors = []
@@ -890,31 +1513,72 @@ def worker(td_root: str, rel: str, only: str | None = None) -> int:
             reasons += pred_reasons(
                 named.constraint.get_def_name(),
                 constraint_tree(named.constraint))
-            if named.constraint.get_def_name().startswith("anonymous_"):
-                reasons.append(f"anonymous-constraint:{named.name}")
         hooks = [h for h in HOOK_FIELDS
                  if h in present and rec.get_value_as_bit(h)]
+        extra_class_declaration = None
+        extra_class_definition = None
+        assembly_format = None
         for fname in ("extraClassDeclaration", "extraClassDefinition",
                       "assemblyFormat"):
             if fname in present:
                 # str() of an unset field is "?"; the optional-string
                 # accessor aborts on unset code fields.
-                if str(rec.get_value(fname)).strip() not in ("", "?"):
-                    hooks.append(fname)
-        reasons += [f"hook:{h}" for h in hooks]
+                value = str(rec.get_value(fname))
+                if value.strip() not in ("", "?"):
+                    if fname == "assemblyFormat":
+                        # Declarative format text is captured
+                        # declaration data; only a custom directive
+                        # names a C++ parser/printer body.
+                        assembly_format = value
+                    else:
+                        hooks.append(fname)
+                    if fname == "extraClassDeclaration":
+                        extra_class_declaration = value
+                    if fname == "extraClassDefinition":
+                        extra_class_definition = value
+        # Captured extra-class text is audited for WF-relevant
+        # members; uncaptured text keeps the generic WF-blocking
+        # hook reason.
+        op_dialect, _, op_mnemonic = \
+            op.get_operation_name().partition(".")
+        reasons += [f"hook:{h}" for h in hooks
+                    if (op_dialect, op_mnemonic, h)
+                        not in MODELED_VERIFIER_HOOKS
+                    and not (h == "extraClassDeclaration"
+                            and extra_class_declaration is not None)
+                    and not (h == "extraClassDefinition"
+                             and extra_class_definition is not None)]
+        if extra_class_declaration is not None:
+            reasons.append(extra_class_audit_reason(
+                "extraClassDeclaration", extra_class_declaration))
+        if extra_class_definition is not None:
+            reasons.append(extra_class_audit_reason(
+                "extraClassDefinition", extra_class_definition))
+        if assembly_format is not None and "custom<" in assembly_format:
+            reasons.append("hook:assemblyFormat-custom")
         decorators, dec_reasons = decorators_of(
             rec, [s["name"] for s in operands],
-            [s["name"] for s in results])
+            [s["name"] for s in results],
+            [s["name"] for s in attributes])
         reasons += dec_reasons
         dialect, _, mnemonic = op.get_operation_name().partition(".")
         out.append({
             "dialect": dialect, "mnemonic": mnemonic,
             "operands": operands, "results": results,
             "attributes": attributes, "regions": regions,
-            "successors": successors, "traits": traits, "hooks": hooks,
+            "successors": successors, "traits": traits,
+            "traitsComplete": traits_complete, "hooks": hooks,
+            "assemblyFormat": assembly_format,
+            "extraClassDeclaration": extra_class_declaration,
+            "extraClassDefinition": extra_class_definition,
+            "dpsInitSlot": dps_init_slot(
+                extra_class_declaration,
+                [s["name"] for s in operands]),
             "decorators": decorators,
+            "cppClassName": op.get_qual_cpp_class_name(),
             "provenance": rel,
             "classification": "exact" if not reasons else "opaque-boundary",
+            "exactness": exactness_of(reasons),
             "reasons": sorted(set(reasons)),
         })
     print(json.dumps(out), flush=True)

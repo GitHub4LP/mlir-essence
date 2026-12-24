@@ -746,9 +746,9 @@ example :
         false none).callDecls := by
   apply Call.mem_supplyOf_decls.mpr
   constructor
-  · simp [declarationContextOf, interpret]
+  · simp [declarationContextOf, interpret, regionKindAbsenceClaim, destinationStyleAbsenceClaim, traitChannelsClosed, regionKindEvidence, suppliedRegionKind, claimsRegionKindInterface]
   · simp [Call.membershipVerdict, DeclarationContext.summary?,
-      declarationContextOf, interpret, compileTraits, compileTrait,
+      declarationContextOf, interpret, regionKindAbsenceClaim, destinationStyleAbsenceClaim, traitChannelsClosed, regionKindEvidence, suppliedRegionKind, claimsRegionKindInterface, compileTraits, compileTrait,
       TraitCompilation.append, TraitCompilation.summary,
       TraitCompilation.empty, MechanismSummary.interfaceVerdicts,
       Verdict.consensus, InterfaceClaim.normalize,
@@ -773,7 +773,7 @@ example :
       Call.membershipVerdict ctx ⟨"example", "maybe_call"⟩ =
         .unknown := by
     simp [ctx, Call.membershipVerdict, DeclarationContext.summary?,
-      declarationContextOf, interpret, compileTraits, compileTrait,
+      declarationContextOf, interpret, regionKindAbsenceClaim, destinationStyleAbsenceClaim, traitChannelsClosed, regionKindEvidence, suppliedRegionKind, claimsRegionKindInterface, compileTraits, compileTrait,
       TraitCompilation.append, TraitCompilation.summary,
       TraitCompilation.empty, MechanismSummary.interfaceVerdicts,
       Verdict.consensus, InterfaceClaim.normalize,
@@ -784,7 +784,7 @@ example :
     refine ⟨(⟨"example", "maybe_call"⟩, "call-membership-unknown"),
       ?_, rfl⟩
     simp [Call.supplyOf, ctx, DeclarationContext.summary?,
-      declarationContextOf, interpret, compileTraits, compileTrait,
+      declarationContextOf, interpret, regionKindAbsenceClaim, destinationStyleAbsenceClaim, traitChannelsClosed, regionKindEvidence, suppliedRegionKind, claimsRegionKindInterface, compileTraits, compileTrait,
       TraitCompilation.append, TraitCompilation.summary,
       TraitCompilation.empty, MechanismSummary.interfaceVerdicts,
       Verdict.consensus, InterfaceClaim.normalize,

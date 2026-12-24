@@ -23,9 +23,23 @@ A mechanism is modeled only when all of the following exist:
 5. a guarantee tier: theorem, reconciliation, differential test, manual
    record, or unverified.
 
-`exact` means: structure fully modeled, no unregistered hook, every opaque
-leaf accounted for, and native-trait/interface contracts registered.
-Anything less is `opaque` or `fallback`, with the downgrade reason recorded.
+Exactness is two-axis, and the axes do not borrow from each other.
+Declaration-exact means the declaration was captured faithfully:
+identity, slot structure, trait and interface membership, and hook
+existence are recorded, with upstream declarations as axiomatic inputs
+whose own correctness is not under judgment. Body-modeled means the
+bodies behind declared names — verifier, folder, canonicalizer,
+interface, native-trait, and C++ predicate bodies — are modeled or
+their contracts registered. Unqualified `exact` requires both axes.
+A downgrade reason belongs to exactly one axis: a reason recording a
+declared name whose body is unmodeled is body-axis; a reason recording
+declaration structure ingestion lost or could not determine is
+declaration-axis, and an unrecognized reason fails closed onto the
+declaration axis. A declaration-scoped judgment may accept on the
+declaration axis only when it names the body unknowns it does not
+decide; it never claims upstream well-formedness. Anything less than
+both axes is `opaque` or `fallback` in the derived classification,
+with the downgrade reasons recorded per axis.
 
 ## 3. Unknown standard
 

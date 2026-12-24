@@ -1,4 +1,5 @@
 import Essence.Formula
+import Essence.Structured
 
 /-!
 # Declarations and schemas
@@ -106,15 +107,359 @@ structure SuccessorSlot where
   constraint : Formula
 deriving Repr
 
-/-- Classification of an ingested declaration. `exact` requires full
-structure, no unregistered hook, and every opaque leaf accounted for;
-anything less must downgrade with a recorded reason. -/
+/-- Classification of an ingested declaration. `exact` is the
+conjunction of the two exactness axes below; anything less must
+downgrade with a recorded reason on the axis that failed. -/
 inductive ImportClass where
   | exact
   | opaqueBoundary (reasons : List String)
   | fallback (reason : String)
   | outOfScope (reason : String)
 deriving DecidableEq, Repr
+
+/-- Declaration axis: whether the declaration itself was captured
+faithfully — identity, slot structure, storage, presence, trait and
+interface existence, and hook existence, as axiomatic inputs with
+provenance. A reason here means ingestion lost or could not determine
+part of what was declared. -/
+inductive DeclarationAxis where
+  | exact
+  | inexact (reasons : List String)
+deriving DecidableEq, Repr
+
+/-- Body axis: whether the bodies behind declared names are modeled —
+hook, verifier, interface, native-trait, and C++ predicate bodies.
+Existence on the declaration axis never implies a modeled body, and a
+modeled body never repairs an inexact declaration. -/
+inductive BodyAxis where
+  | modeled
+  | unmodeled (reasons : List String)
+deriving DecidableEq, Repr
+
+/-- Two-axis exactness. The axes do not borrow from each other:
+declaration-exact with an unmodeled body is a faithful record of an
+opaque boundary, not exactness; body-modeled with an inexact
+declaration is a model of something not faithfully captured. -/
+structure Exactness where
+  declaration : DeclarationAxis
+  body : BodyAxis
+deriving DecidableEq, Repr
+
+namespace Exactness
+
+/-- Both axes at their top: the only state the unqualified word
+`exact` may name. -/
+def isExact (e : Exactness) : Bool :=
+  e.declaration = .exact && e.body = .modeled
+
+/-- Reasons recorded on either axis, declaration axis first. -/
+def reasons (e : Exactness) : List String :=
+  (match e.declaration with
+   | .exact => []
+   | .inexact rs => rs) ++
+  (match e.body with
+   | .modeled => []
+   | .unmodeled rs => rs)
+
+/-- The single-axis import classification derived from the two axes:
+`exact` only when both axes are at their top, otherwise an opaque
+boundary carrying every recorded reason. -/
+def importClass (e : Exactness) : ImportClass :=
+  if e.isExact then .exact else .opaqueBoundary e.reasons
+
+theorem isExact_iff {e : Exactness} :
+    e.isExact = true ↔
+      e.declaration = .exact ∧ e.body = .modeled := by
+  simp [isExact]
+
+/-- Declaration-exact alone never yields the unqualified `exact`
+classification while a body is unmodeled. -/
+theorem importClass_ne_exact_of_body_unmodeled {e : Exactness}
+    {rs : List String} (h : e.body = .unmodeled rs) :
+    e.importClass ≠ .exact := by
+  simp [importClass, isExact, h]
+
+/-- A modeled body alone never yields `exact` while the declaration
+is inexact. -/
+theorem importClass_ne_exact_of_declaration_inexact {e : Exactness}
+    {rs : List String} (h : e.declaration = .inexact rs) :
+    e.importClass ≠ .exact := by
+  simp [importClass, isExact, h]
+
+end Exactness
+
+/-- Whether an unmodeled body reason blocks a well-formedness
+acceptance. Exactness and WF obligation scope are different
+questions: a folder or canonicalizer body is unmodeled on the body
+axis, but upstream verification never invokes fold or
+canonicalization (`Verifier.cpp` calls `verifyInvariants`), so its
+absence is a transformation-completeness unknown, not a WF
+obligation. Custom assembly format is likewise syntax, not WF.
+Every other body reason blocks WF acceptance, fail-closed: a
+verifier or region verifier is the WF obligation itself, a C++
+predicate leaf decides constraint satisfaction, and uncaptured
+`extraClassDeclaration` / `extraClassDefinition` text is arbitrary
+C++ copied into the generated class and source respectively
+(`OpBase.td`) that may declare or define WF-relevant methods.
+Captured extra-class text is audited (`extraClassAuditReason`):
+text declaring or defining no WF-relevant member is a non-WF body
+unknown, while a WF-relevant member or unauditable construct
+blocks by name. The same scope audit extends past hooks, by
+enumerated name only: an attribute default is builder/accessor
+data whose presence and constraint are declaration-exact, and a
+verifier reading it blocks under its own hook reason; recursive
+effects and speculatability are effect summaries, not WF (their
+trait classes in `SideEffectInterfaces.h` define no
+`verifyTrait`); marker and promise traits are not listed at all:
+each is either a registered contract recording no downgrade
+reason — `Elementwise` with its verifier body modeled by
+`Essence.Elementwise`, the scope traits with their region-slot
+obligation enforced by well-formedness, `MemRefsNormalizable`
+and the mappable family as summary promises — or it keeps
+blocking by name; the listed interfaces are
+analysis or transformation interfaces whose pinned definitions
+declare no `verify` body and whose trait classes define no
+`verifyTrait`. Interfaces with a declared or C++ verifier
+(`InferTypeOpInterface`, `IndexedAccessOpInterface`,
+`MemorySpaceCastConsumerOpInterface`, `LoopLikeOpInterface`) are
+not listed and keep blocking, as do
+C++ predicate leaves, structural parameterized traits such as
+`HasParent`, and every unrecognized reason. -/
+def nonWfBodyReasons : List String :=
+  ["hook:hasFolder", "hook:hasFoldMethod", "hook:hasCanonicalizer",
+    "hook:hasCanonicalizeMethod", "hook:hasCustomAssemblyFormat",
+    "hook:assemblyFormat-custom",
+    "hook:extraClassDeclaration:audited-nonwf",
+    "hook:extraClassDefinition:audited-nonwf",
+    "trait-contract-opaque:RecursiveMemoryEffects",
+    "trait-contract-opaque:RecursivelySpeculatableImplTrait",
+    "interface-contract-unregistered:PromotableRegionOpInterface",
+    "interface-contract-unregistered:PromotableMemOpInterface",
+    "interface-contract-unregistered:DestructurableAccessorOpInterface",
+    "interface-contract-unregistered:AffineMapAccessInterface",
+    "interface-contract-unregistered:AffineReadOpInterface",
+    "interface-contract-unregistered:VectorUnrollOpInterface",
+    "interface-contract-unregistered:InferIntDivisibilityOpInterface",
+    "interface-contract-unregistered:InferIntRangeInterface",
+    "interface-contract-unregistered:ReifyRankedShapedTypeOpInterface",
+    -- `SymbolOpInterface` membership is instance-conditional by
+    -- declaration (`extraClassOf` is name-attribute presence,
+    -- `SymbolInterfaces.td`, pinned snapshot), and its verifier
+    -- body is declaration data modeled by
+    -- `Essence.symbolCheckingVerdict`, whose optional-symbol branch
+    -- decides both membership outcomes. Conditional membership is
+    -- therefore not a WF obligation; capability hooks remain
+    -- unknown on the body axis and still block unqualified `exact`.
+    -- Any other conditional membership keeps blocking.
+    "interface-membership-conditional:SymbolOpInterface"]
+
+def bodyReasonBlocksWf (reason : String) : Bool :=
+  !(nonWfBodyReasons.contains reason ||
+    reason.toList.take 25 == "attribute-default-opaque:".toList)
+
+/-- Member names whose declaration or definition in extra-class text
+is a WF obligation: the verifier entry points upstream verification
+invokes, and interface methods whose answers WF judgments consume
+(successor forwarding and compatibility, callable resolution).
+Any `verify`-prefixed name is likewise WF-relevant. -/
+def extraClassWfNames : List String :=
+  ["areTypesCompatible", "isCompatibleReturnTypes",
+   "getSuccessorOperands", "getSuccessorRegions",
+   "getEntrySuccessorOperands", "getRegionInvocationBounds",
+   "getCallableForCallee"]
+
+/-- Strip C++ comments and string literals, replacing them with
+spaces: a WF name mentioned in a comment or literal is not a
+member declaration. Character literals are not stripped, so a
+name inside one blocks conservatively. -/
+def stripCppCommentsAndStrings (text : String) : String :=
+  let step : Nat × List Char → Char → Nat × List Char :=
+    fun (state, out) c =>
+      -- States: 0 normal, 1 slash, 2 line comment, 3 block comment,
+      -- 4 block-comment star, 5 string, 6 string escape.
+      match state with
+      | 0 =>
+          if c == '/' then (1, ' ' :: out)
+          else if c == '"' then (5, ' ' :: out)
+          else (0, c :: out)
+      | 1 =>
+          if c == '/' then (2, ' ' :: out)
+          else if c == '*' then (3, ' ' :: out)
+          else if c == '"' then (5, ' ' :: '/' :: out)
+          else (0, c :: '/' :: out)
+      | 2 => if c == '\n' then (0, c :: out) else (2, ' ' :: out)
+      | 3 => if c == '*' then (4, ' ' :: out) else (3, ' ' :: out)
+      | 4 =>
+          if c == '/' then (0, ' ' :: out)
+          else if c == '*' then (4, ' ' :: out)
+          else (3, ' ' :: out)
+      | 5 =>
+          if c == '\\' then (6, ' ' :: out)
+          else if c == '"' then (0, ' ' :: out)
+          else (5, ' ' :: out)
+      | _ => (5, ' ' :: out)
+  String.ofList (text.toList.foldl step (0, [])).2.reverse
+
+/-- Identifiers occurring in C++ text outside comments and string
+literals, split on every character that cannot occur in an
+identifier. -/
+def cppIdentifiers (text : String) : List String :=
+  let step : List String × List Char → Char → List String × List Char :=
+    fun (done, current) c =>
+      if c.isAlphanum || c == '_' then (done, c :: current)
+      else if current.isEmpty then (done, [])
+      else (String.ofList current.reverse :: done, [])
+  let (done, current) :=
+    (stripCppCommentsAndStrings text).toList.foldl step ([], [])
+  (if current.isEmpty then done
+   else String.ofList current.reverse :: done).reverse
+
+/-- Whether an identifier is macro-like: all capitals, digits, and
+underscores, with at least one capital and length above two. A
+macro invocation can expand to a declaration the audit cannot see,
+so its presence makes the text unauditable. -/
+def macroLike (ident : String) : Bool :=
+  ident.length > 2 &&
+    ident.toList.all (fun c => c.isUpper || c.isDigit || c == '_') &&
+    ident.toList.any Char.isUpper
+
+/-- Audit captured `extraClassDeclaration` / `extraClassDefinition`
+text for WF-relevant members, returning the body-axis downgrade
+reason. The audit is conservative and syntactic: any
+`verify`-prefixed or listed WF member name blocks by name, and
+preprocessor directives, `typedef`, `template`, `friend`,
+`operator`, and macro-like identifiers are unauditable and block
+by name. A `using` declaration brings no member into scope that
+the audit does not see named, so it does not block. Text passing
+the audit declares or defines no WF-relevant member the audit can
+see; it remains an unmodeled body blocking unqualified `exact`,
+but not WF acceptance. Uncaptured text never reaches the audit and
+keeps the generic WF-blocking hook reason. -/
+def extraClassAuditReason (field text : String) : String :=
+  let idents := cppIdentifiers text
+  match idents.find? (fun i =>
+      i.startsWith "verify" || extraClassWfNames.contains i) with
+  | some name => s!"hook:{field}:wf:{name}"
+  | none =>
+      if (stripCppCommentsAndStrings text).contains '#' ||
+          idents.any (fun i => ["typedef", "template", "friend",
+            "operator"].contains i) ||
+          idents.any macroLike then
+        s!"hook:{field}:unaudited"
+      else s!"hook:{field}:audited-nonwf"
+
+example :
+    extraClassAuditReason "extraClassDeclaration"
+      "MemRefType getType() { return getResult().getType(); }" =
+      "hook:extraClassDeclaration:audited-nonwf" := by
+  native_decide
+
+example :
+    extraClassAuditReason "extraClassDeclaration"
+      "LogicalResult verify();" =
+      "hook:extraClassDeclaration:wf:verify" := by
+  native_decide
+
+example :
+    extraClassAuditReason "extraClassDefinition"
+      "LogicalResult FooOp::verifyRegions() { return success(); }" =
+      "hook:extraClassDefinition:wf:verifyRegions" := by
+  native_decide
+
+example :
+    extraClassAuditReason "extraClassDeclaration"
+      "DECLARE_FOO_METHODS" =
+      "hook:extraClassDeclaration:unaudited" := by
+  native_decide
+
+example :
+    extraClassAuditReason "extraClassDeclaration"
+      "// TODO: verify once migrated\nValue operands();" =
+      "hook:extraClassDeclaration:audited-nonwf" := by
+  native_decide
+
+/-- Whether a declaration's unmodeled bodies include a WF
+obligation. A body axis unmodeled only by non-WF hooks does not
+block WF acceptance, and still blocks unqualified `exact`. -/
+def Exactness.bodyBlocksWf (e : Exactness) : Bool :=
+  match e.body with
+  | .modeled => false
+  | .unmodeled rs => rs.any bodyReasonBlocksWf
+
+theorem bodyReasonBlocksWf_folder_canonicalizer :
+    bodyReasonBlocksWf "hook:hasFolder" = false ∧
+    bodyReasonBlocksWf "hook:hasCanonicalizer" = false ∧
+    bodyReasonBlocksWf "hook:hasCanonicalizeMethod" = false := by
+  decide
+
+theorem bodyReasonBlocksWf_verifier_extraClass :
+    bodyReasonBlocksWf "hook:hasVerifier" = true ∧
+    bodyReasonBlocksWf "hook:hasRegionVerifier" = true ∧
+    bodyReasonBlocksWf "hook:extraClassDeclaration" = true ∧
+    bodyReasonBlocksWf "hook:extraClassDefinition" = true := by
+  decide
+
+/-- An unrecognized body reason blocks WF acceptance: the non-WF
+scope is an enumerated list, not a default. -/
+theorem bodyReasonBlocksWf_unrecognized {reason : String}
+    (h : reason ∉ nonWfBodyReasons)
+    (hd : ¬ reason.toList.take 25 =
+      "attribute-default-opaque:".toList) :
+    bodyReasonBlocksWf reason = true := by
+  simpa [bodyReasonBlocksWf, List.contains_eq_mem, h] using hd
+
+/-- Audited non-WF scope past hooks: defaults, effect summaries,
+marker traits, and analysis interfaces do not block WF
+acceptance, and still block unqualified `exact` on the body
+axis. -/
+theorem bodyReasonBlocksWf_symbol_conditional :
+    bodyReasonBlocksWf
+        "interface-membership-conditional:SymbolOpInterface" =
+        false ∧
+      bodyReasonBlocksWf
+        "interface-membership-conditional:OtherInterface" =
+        true := by
+  decide
+
+theorem bodyReasonBlocksWf_audited_nonwf :
+    bodyReasonBlocksWf "attribute-default-opaque:fastmath" = false ∧
+      bodyReasonBlocksWf
+        "trait-contract-opaque:RecursiveMemoryEffects" = false ∧
+      bodyReasonBlocksWf "native-trait-contract:Elementwise" = true ∧
+      bodyReasonBlocksWf "native-trait-contract:AffineScope" =
+        true ∧
+      bodyReasonBlocksWf
+        "interface-contract-unregistered:InferIntRangeInterface" =
+        false := by
+  decide
+
+/-- Interfaces with a declared or C++ verifier, predicate leaves,
+and structural parameterized traits keep blocking: the non-WF
+list is an audit result, not a category default. -/
+theorem bodyReasonBlocksWf_verifying_interfaces :
+    bodyReasonBlocksWf
+        "interface-contract-unregistered:InferTypeOpInterface" =
+        true ∧
+      bodyReasonBlocksWf
+        "interface-contract-unregistered:LoopLikeOpInterface" =
+        true ∧
+      bodyReasonBlocksWf "cpred-leaf:AnyType" = true ∧
+      bodyReasonBlocksWf "param-native-trait-contract:anonymous_1" =
+        true := by
+  decide
+
+/-- Audited extra-class text with no WF-relevant member does not
+block WF acceptance; a WF member or unauditable construct does. -/
+theorem bodyReasonBlocksWf_extraClassAudit :
+    bodyReasonBlocksWf
+        "hook:extraClassDeclaration:audited-nonwf" = false ∧
+      bodyReasonBlocksWf
+        "hook:extraClassDefinition:audited-nonwf" = false ∧
+      bodyReasonBlocksWf
+        "hook:extraClassDeclaration:wf:verify" = true ∧
+      bodyReasonBlocksWf
+        "hook:extraClassDeclaration:unaudited" = true := by
+  decide
 
 /-- The schema of an operation: all six slot kinds plus the constraint
 formula relating them. Inherent property slots and inherent attribute
@@ -132,13 +477,37 @@ structure OpSchema where
   formula : Formula
 deriving Repr
 
-/-- An axiomatic declaration with provenance and import classification. -/
+/-- An axiomatic declaration with provenance and two-axis exactness.
+A structured operation's semantics beyond its slot schema is
+declaration data and is carried here; `none` records that no such
+semantics was captured, never that none exists. -/
 structure Declaration where
   id : CtorId
   schema : OpSchema
   provenance : String
-  importClass : ImportClass
+  exactness : Exactness
+  structured : Option Linalg.DeclSemantics := none
+  /-- Operand slot designated as the destination-style init range by
+  declaration evidence: an exact `getDpsInitsMutable` definition in
+  `extraClassDeclaration` returning that slot's mutable range
+  (`DestinationStyleOpInterface.td`). `none` records that no such
+  evidence was captured; the range is never guessed from a slot
+  name or position. -/
+  dpsInitSlot : Option String := none
+  /-- C++ class name of the generated operation class, when ingestion
+  captured it. Placement traits (`HasParent` / `HasAncestor`) name
+  parent operations by this class name, not by operation identity;
+  `none` records uncaptured evidence and placement stays unknown. -/
+  cppClassName : Option String := none
 deriving Repr
+
+namespace Declaration
+
+/-- Derived single-axis classification; see `Exactness.importClass`. -/
+def importClass (d : Declaration) : ImportClass :=
+  d.exactness.importClass
+
+end Declaration
 
 /-- Declaration environment: the registry against which op identity is
 resolved. Membership is an environment fact, not a property of a name. -/

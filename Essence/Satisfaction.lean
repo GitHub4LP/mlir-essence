@@ -8,12 +8,15 @@ judges the constraint formulas themselves against an operation
 instance. The binding discipline is the one conformance already
 states: counts do not always determine which declared slot a value
 binds to, so per-slot checks quantify over every feasible binding
-(`slotBindingVerdicts` combined by `bindingsVerdict`). Acceptance
-requires every feasible binding to accept, rejection requires every
-feasible binding to reject, and a split is `unknown` — no binding is
-guessed, and no declared constraint is silently dropped. A variadic
-slot's constraint applies to each value it expands to; an absent
-optional slot checks nothing.
+(`slotBindingVerdicts` combined by `bindingsVerdict`), unless the
+schema declares segment sizes, in which case the sizes the instance
+carries determine the binding and each slot is checked over its
+declared run. Acceptance under count quantification requires every
+feasible binding to accept, rejection requires every feasible
+binding to reject, and a split is `unknown` — no binding is guessed,
+and no declared constraint is silently dropped. A variadic slot's
+constraint applies to each value it expands to; an absent optional
+slot checks nothing.
 
 A slot constraint is a predicate over the bound term, the kernel
 counterpart of ODS `$_self` (`Constraints.td`): variable `selfVar`
@@ -129,6 +132,107 @@ theorem portsVerdict_single {oracle : Oracle} {slot : PortSlot}
     simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
       Verdict.and, h, hc]
 
+/-- Split actual terms into the runs segment sizes declare, in slot
+order. Sizes are validated before this is applied; a negative size
+never reaches the split. -/
+def segmentRuns : List Int → List (Option Term) →
+    List (List (Option Term))
+  | [], _ => []
+  | n :: rest, terms =>
+      terms.take n.toNat :: segmentRuns rest (terms.drop n.toNat)
+
+/-- Port-slot satisfaction under declared segment sizes. When the
+schema declares the segment-size slot the trait generates
+(`operandSegmentSizes` / `resultSegmentSizes`), the sizes the
+instance carries determine which values each slot expands to, so
+each slot's constraint is checked over its declared run and no
+other binding is quantified over: a scalar input beside a shaped
+output is decided by the sizes, not split by every feasible
+rebinding. Missing, duplicated, or undecodable sizes reject and a
+non-ground size attribute is `unknown`, mirroring conformance;
+sizes that do not fit their slots reject rather than re-bind.
+Without the declared slot, counts alone decide through
+`portsVerdict`: an undeclared size attribute determines nothing. -/
+def segmentedPortsVerdict (oracle : Oracle) (schema : OpSchema)
+    (segmentName : String) (slots : List PortSlot)
+    (terms : List (Option Term)) (op : Operation) : Verdict :=
+  if segmentName ∉ schema.inherentAttrs.map AttrSlot.name then
+    portsVerdict oracle slots terms
+  else match op.inherentAttrs.filter (fun p => p.1 = segmentName) with
+    | [] => .reject
+    | [(_, term)] =>
+        if !term.isGround then .unknown
+        else match segmentSizes? term with
+          | none => .reject
+          | some sizes =>
+              match segmentBindingVerdict
+                  (slots.map PortSlot.arity) sizes terms.length with
+              | .accept =>
+                  allVerdict ((slots.zip (segmentRuns sizes terms)).map
+                    (fun (slot, run) =>
+                      allVerdict (run.map (portCheck oracle slot))))
+              | v => v
+    | _ :: _ :: _ => .reject
+
+/-- Without the declared segment slot, segmented satisfaction is
+count-quantified satisfaction: no binding is borrowed from an
+undeclared attribute. -/
+theorem segmentedPortsVerdict_of_undeclared {oracle : Oracle}
+    {schema : OpSchema} {segmentName : String}
+    {slots : List PortSlot} {terms : List (Option Term)}
+    {op : Operation}
+    (h : segmentName ∉ schema.inherentAttrs.map AttrSlot.name) :
+    segmentedPortsVerdict oracle schema segmentName slots terms op =
+      portsVerdict oracle slots terms := by
+  simp [segmentedPortsVerdict, h]
+
+/-- Declared segment sizes decide a scalar-operand form: the scalar
+binds to the input slot and the shaped value to the output slot, so
+satisfaction accepts where count quantification splits. The same
+instance without the declared segment slot stays `unknown`. -/
+private def scalarOperandSchema (segmented : Bool) : OpSchema where
+  operands :=
+    [⟨"inputs", .variadic, .top⟩,
+     ⟨"outputs", .variadic,
+       .check (.isaClass "::mlir::ShapedType") (.var 0)⟩]
+  results := []
+  properties := []
+  inherentAttrs :=
+    if segmented then
+      [⟨"operandSegmentSizes",
+        ⟨false, none⟩, .top⟩]
+    else []
+  regions := []
+  successors := []
+  formula := .top
+
+private def scalarOperandOp : Operation where
+  decl := ⟨"example", "fill"⟩
+  operands := [0, 1]
+  results := []
+  properties := []
+  inherentAttrs :=
+    [("operandSegmentSizes",
+      .ctor .attr denseI32ArrayId [.int 1, .int 1])]
+  discardableAttrs := []
+  successors := []
+  regions := []
+
+private def scalarOperandTypes : List (Option Term) :=
+  [some (.ctor .type ⟨"builtin", "f32"⟩ []),
+   some (.ctor .type ⟨"builtin", "tensor"⟩
+     [.ctor .type ⟨"builtin", "shape"⟩ [.int 4],
+      .ctor .type ⟨"builtin", "f32"⟩ []])]
+
+#guard segmentedPortsVerdict (fun _ => .unknown)
+    (scalarOperandSchema true) "operandSegmentSizes"
+    (scalarOperandSchema true).operands scalarOperandTypes
+    scalarOperandOp = .accept
+#guard segmentedPortsVerdict (fun _ => .unknown)
+    (scalarOperandSchema false) "operandSegmentSizes"
+    (scalarOperandSchema false).operands scalarOperandTypes
+    scalarOperandOp = .unknown
+
 /-- Attribute-value satisfaction by name. Duplicate declared names
 make binding ambiguous, hence `unknown`, mirroring presence
 conformance; a present name with no declared slot rejects, since no
@@ -202,10 +306,10 @@ formula. No component is silently skipped. -/
 def opVerdict (oracle : Oracle) (types : List (ValueId × Term))
     (schema : OpSchema) (op : Operation) : Verdict :=
   allVerdict
-    [portsVerdict oracle schema.operands
-       (op.operands.map (Typing.typeOf? types)),
-     portsVerdict oracle schema.results
-       (op.results.map (fun p => some p.2)),
+    [segmentedPortsVerdict oracle schema "operandSegmentSizes"
+       schema.operands (op.operands.map (Typing.typeOf? types)) op,
+     segmentedPortsVerdict oracle schema "resultSegmentSizes"
+       schema.results (op.results.map (fun p => some p.2)) op,
      attrValuesVerdict oracle schema.properties op.properties,
      attrValuesVerdict oracle schema.inherentAttrs op.inherentAttrs,
      regionsVerdict oracle schema.regions op.regions,
@@ -219,10 +323,12 @@ theorem opVerdict_accept_iff {oracle : Oracle}
     {types : List (ValueId × Term)} {schema : OpSchema}
     {op : Operation} :
     opVerdict oracle types schema op = .accept ↔
-      portsVerdict oracle schema.operands
-          (op.operands.map (Typing.typeOf? types)) = .accept ∧
-        portsVerdict oracle schema.results
-          (op.results.map (fun p => some p.2)) = .accept ∧
+      segmentedPortsVerdict oracle schema "operandSegmentSizes"
+          schema.operands (op.operands.map (Typing.typeOf? types))
+          op = .accept ∧
+        segmentedPortsVerdict oracle schema "resultSegmentSizes"
+          schema.results (op.results.map (fun p => some p.2)) op =
+          .accept ∧
         attrValuesVerdict oracle schema.properties op.properties =
           .accept ∧
         attrValuesVerdict oracle schema.inherentAttrs
@@ -254,10 +360,12 @@ theorem opVerdict_reject_iff {oracle : Oracle}
     {types : List (ValueId × Term)} {schema : OpSchema}
     {op : Operation} :
     opVerdict oracle types schema op = .reject ↔
-      portsVerdict oracle schema.operands
-          (op.operands.map (Typing.typeOf? types)) = .reject ∨
-        portsVerdict oracle schema.results
-          (op.results.map (fun p => some p.2)) = .reject ∨
+      segmentedPortsVerdict oracle schema "operandSegmentSizes"
+          schema.operands (op.operands.map (Typing.typeOf? types))
+          op = .reject ∨
+        segmentedPortsVerdict oracle schema "resultSegmentSizes"
+          schema.results (op.results.map (fun p => some p.2)) op =
+          .reject ∨
         attrValuesVerdict oracle schema.properties op.properties =
           .reject ∨
         attrValuesVerdict oracle schema.inherentAttrs
@@ -292,10 +400,11 @@ whatever the remaining components say. -/
 theorem opVerdict_reject_of_mem {oracle : Oracle}
     {types : List (ValueId × Term)} {schema : OpSchema}
     {op : Operation} {v : Verdict}
-    (hmem : v ∈ [portsVerdict oracle schema.operands
-        (op.operands.map (Typing.typeOf? types)),
-      portsVerdict oracle schema.results
-        (op.results.map (fun p => some p.2)),
+    (hmem : v ∈ [segmentedPortsVerdict oracle schema
+        "operandSegmentSizes" schema.operands
+        (op.operands.map (Typing.typeOf? types)) op,
+      segmentedPortsVerdict oracle schema "resultSegmentSizes"
+        schema.results (op.results.map (fun p => some p.2)) op,
       attrValuesVerdict oracle schema.properties op.properties,
       attrValuesVerdict oracle schema.inherentAttrs op.inherentAttrs,
       regionsVerdict oracle schema.regions op.regions,
@@ -315,12 +424,21 @@ caller and kept by another. Identity, environment resolution, trait
 obligations, dominance, and mechanism summaries are not components:
 they are judgments about the instance in context, not about the
 instance against its schema. -/
-def instanceVerdict (oracle : Oracle) (types : List (ValueId × Term))
+def instanceVerdictWith (knownDiscardable : List String)
+    (oracle : Oracle) (types : List (ValueId × Term))
     (schema : OpSchema) (op : Operation) : Verdict :=
   allVerdict
-    [conformanceVerdict schema op,
+    [conformanceVerdictWith knownDiscardable schema op,
      regionKindsVerdict schema.regions op.regions,
      opVerdict oracle types schema op]
+
+/-- Instance judgment with no caller-checked discardable
+attributes. A caller that checks a discardable attribute by value
+uses `instanceVerdictWith` and conjoins that check itself; naming
+the attribute here without the check would borrow acceptance. -/
+def instanceVerdict (oracle : Oracle) (types : List (ValueId × Term))
+    (schema : OpSchema) (op : Operation) : Verdict :=
+  instanceVerdictWith [] oracle types schema op
 
 /-- Instance acceptance decomposes into conformance, region-kind
 agreement, and satisfaction, and those three together suffice. -/
@@ -331,7 +449,28 @@ theorem instanceVerdict_accept_iff {oracle : Oracle}
       conformanceVerdict schema op = .accept ∧
         regionKindsVerdict schema.regions op.regions = .accept ∧
         opVerdict oracle types schema op = .accept := by
-  unfold instanceVerdict
+  unfold instanceVerdict instanceVerdictWith conformanceVerdict
+  rw [allVerdict_accept_iff]
+  constructor
+  · intro h
+    exact ⟨h _ (by simp), h _ (by simp), h _ (by simp)⟩
+  · rintro ⟨h1, h2, h3⟩ v hv
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
+    rcases hv with rfl | rfl | rfl
+    · exact h1
+    · exact h2
+    · exact h3
+
+theorem instanceVerdictWith_accept_iff
+    {knownDiscardable : List String} {oracle : Oracle}
+    {types : List (ValueId × Term)} {schema : OpSchema}
+    {op : Operation} :
+    instanceVerdictWith knownDiscardable oracle types schema op =
+        .accept ↔
+      conformanceVerdictWith knownDiscardable schema op = .accept ∧
+        regionKindsVerdict schema.regions op.regions = .accept ∧
+        opVerdict oracle types schema op = .accept := by
+  unfold instanceVerdictWith
   rw [allVerdict_accept_iff]
   constructor
   · intro h
@@ -352,7 +491,7 @@ theorem instanceVerdict_reject_iff {oracle : Oracle}
       conformanceVerdict schema op = .reject ∨
         regionKindsVerdict schema.regions op.regions = .reject ∨
         opVerdict oracle types schema op = .reject := by
-  unfold instanceVerdict
+  unfold instanceVerdict instanceVerdictWith conformanceVerdict
   rw [allVerdict_reject_iff]
   simp only [List.mem_cons, List.not_mem_nil, or_false]
   constructor
@@ -364,6 +503,19 @@ theorem instanceVerdict_reject_iff {oracle : Oracle}
     · exact Or.inl h.symm
     · exact Or.inr (Or.inl h.symm)
     · exact Or.inr (Or.inr h.symm)
+
+/-- Rejected constraint satisfaction rejects the instance under any
+caller-checked discardable set: conformance accounting for a
+discardable name does not outvote a violated slot constraint. -/
+theorem instanceVerdictWith_reject_of_opVerdict
+    {knownDiscardable : List String} {oracle : Oracle}
+    {types : List (ValueId × Term)} {schema : OpSchema}
+    {op : Operation}
+    (h : opVerdict oracle types schema op = .reject) :
+    instanceVerdictWith knownDiscardable oracle types schema op =
+      .reject := by
+  unfold instanceVerdictWith
+  exact allVerdict_reject_of_mem (by simp) h
 
 /-- A constant-false schema formula rejects every instance: the
 whole-operation obligation alone decides, whatever the slots say. -/
