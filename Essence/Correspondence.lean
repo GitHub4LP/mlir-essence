@@ -29,8 +29,9 @@ must preserve visibility and definition-hood. Block argument
 counts that differ are `unknown`, not reject: changing them is
 exactly what a block-argument τ would license, and that
 correspondence is a separate obligation this judgment does not
-borrow. A callable co-conversion carries its signature τ
-explicitly; the symbol link alone never licenses a signature
+borrow; `Essence.RegionConversion` states it, synchronized
+with the parent operation. A callable co-conversion carries
+its signature τ explicitly; the symbol link alone never licenses a signature
 change.
 -/
 

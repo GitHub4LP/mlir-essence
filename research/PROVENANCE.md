@@ -17,7 +17,11 @@ new snapshot.
 The llvm-project checkout is sparse (`mlir/docs`, parts of
 `mlir/include/mlir`, `mlir/lib/IR`, `mlir/lib/Transforms`). Inventory
 results are relative to the checked-out tree; paths outside the sparse
-checkout are unenumerated, not absent upstream.
+checkout are unenumerated, not absent upstream. Declarative-rule
+ingestion additionally enumerates the `.td` declaration files under
+`mlir/lib` at the same pin through a sparse worktree
+(`mlir/include/**`, `mlir/lib/**/*.td`): declaration files only, no
+C++ body is read, and the pin does not move.
 
 ## `.td` source divergence
 
@@ -326,7 +330,12 @@ with no assignment on the operation itself, and any assignment whose
 bit is missing from resolved evidence, which fails the run.
 Interpreted and ingested hook evidence must agree per identity.
 Body-reason obligation scope is recorded per reason
-(`Essence.bodyReasonBlocksWf`, mirrored in the tools): folder,
+(`Essence.bodyReasonBlocksWf`, mirrored in the tools). Every
+non-WF entry is an evidence record (`Essence.nonWfEvidence`)
+citing its pinned upstream source and the claim it supports;
+`tools/nonwf.py` audits each citation against the pinned tree
+and fails on a missing path, an absent symbol, or a duplicate
+reason, so re-pinning upstream forces re-audit: folder,
 canonicalizer, and custom assembly bodies are not WF obligations
 and do not block WF acceptance, while verifier and region
 verifier bodies do. The audited non-WF scope extends past hooks
@@ -513,6 +522,20 @@ conversion headers at the pinned snapshot and reconciled against the
 mechanism ledger; rule bodies, legality callbacks, and type-converter
 chains remain unmodeled on the body axis. `tools/essence.py` is the
 end-to-end entry: generic-form input, kernel-computed verdict output.
+
+Declarative rewrite rules are ingested in batch by `tools/drr.py
+--lib-root` over every `.td` declaration file under `mlir/lib` at the
+pinned snapshot, as `Essence.DeclarativeRule` records. Files for
+low-level/hardware dialects are enumerated and classified
+out of scope (`spec/SCOPE.md`), not omitted. Reconciliation is
+computed against a syntactic inventory of named `Pat`/`Pattern`
+definitions in the same files: a named definition with no extracted
+record is a silent drop and fails the run; an extracted identity
+with no syntactic definition is reported as expanded (TableGen class
+instantiation), and duplicate identities across files fail the run.
+A native leaf or constraint DAG keeps the rule body-axis unmodeled
+and its applicability `unknown`; ingestion supplies candidates for
+the morphism judgment and accepts no rewrite by itself.
 
 Placement traits (`HasParent` / `HasAncestor`, `OpBase.td`) name
 parent operations by generated C++ class name; ingestion captures

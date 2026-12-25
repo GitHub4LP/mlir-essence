@@ -582,6 +582,12 @@ def parseTypesMatchClaimId (id : CtorId) :
           |>.splitOn "," with
       | [lhs, rhs] => some (.type, lhs, rhs)
       | _ => none
+    else if id.name.startsWith "TypesMatchWith:i1SameShape:" then
+      match (id.name.drop
+          "TypesMatchWith:i1SameShape:".length).toString
+          |>.splitOn "," with
+      | [lhs, rhs] => some (.i1SameShape, lhs, rhs)
+      | _ => none
     else none
   else none
 
@@ -589,7 +595,10 @@ def parseTypesMatchClaimId (id : CtorId) :
 carried types; element compares the left slot's element type —
 shaped or complex container only, a known scalar left side rejects
 because the upstream cast is invalid, a dialect left side is
-unknown — against the right slot's carried type. -/
+unknown — against the right slot's carried type; `getI1SameShape`
+requires the right slot to carry `i1` for a scalar left side, or
+the left side's shape with `i1` element for a shaped one, with
+undecided shapedness unknown. -/
 def typesMatchVerdict (kind : TypesMatchKind)
     (types : List (ValueId × Term)) (schema : Option OpSchema)
     (op : Operation) (lhs rhs : String) : Verdict :=
@@ -623,6 +632,22 @@ def typesMatchVerdict (kind : TypesMatchKind)
               | .unranked le, .unranked re =>
                   Shaped.termEqVerdict le re
               | .ranked _ _, .unranked _ => .reject
+              | .unranked _, .ranked _ _ => .reject
+              | _, _ => .unknown
+          | .i1SameShape =>
+              let i1 : Term := .ctor .type ⟨"builtin", "i1"⟩ []
+              match Shaped.view lt, Shaped.view rt with
+              | .scalar, .scalar => Shaped.termEqVerdict rt i1
+              | .ranked ld _, .ranked rd re =>
+                  Verdict.and (Shaped.dimsVerdict ld rd)
+                    (Shaped.termEqVerdict re i1)
+              | .unranked _, .unranked re =>
+                  Shaped.termEqVerdict re i1
+              | .scalar, .ranked _ _ => .reject
+              | .scalar, .unranked _ => .reject
+              | .ranked _ _, .scalar => .reject
+              | .ranked _ _, .unranked _ => .reject
+              | .unranked _, .scalar => .reject
               | .unranked _, .ranked _ _ => .reject
               | _, _ => .unknown
       | _, _ => .unknown
@@ -687,6 +712,49 @@ def parseOperandElementSameClaimId (id : CtorId) :
 #guard parseOperandElementSameClaimId
     ⟨"ods", "TCopVTEtIsSameAs:0,x"⟩ == none
 
+/-- Parse a recorded boolean-condition claim identity. -/
+def parseBooleanConditionClaimId (id : CtorId) :
+    Option (String × String) :=
+  if id.dialect = "ods" &&
+      id.name.startsWith "BooleanConditionOrMatchingShape:" then
+    match (id.name.drop
+        "BooleanConditionOrMatchingShape:".length).toString
+        |>.splitOn "," with
+    | [condition, result] => some (condition, result)
+    | _ => none
+  else none
+
+#guard parseBooleanConditionClaimId
+    (booleanConditionClaimId "condition" "result") ==
+  some ("condition", "result")
+
+/-- `BooleanConditionOrMatchingShape` obligation over named slots:
+the condition carries signless `i1`, or both slots are shaped with
+matching shapes. A known scalar condition of another type and a
+shape mismatch reject; undecided shapedness is unknown and does
+not mask a definite violation. -/
+def booleanConditionVerdict (types : List (ValueId × Term))
+    (schema : Option OpSchema) (op : Operation)
+    (condition result : String) : Verdict :=
+  match schema with
+  | none => .unknown
+  | some s =>
+      match namedSlotType? types s op condition,
+          namedSlotType? types s op result with
+      | some ct, some rt =>
+          let i1 : Term := .ctor .type ⟨"builtin", "i1"⟩ []
+          Verdict.or (Shaped.termEqVerdict ct i1)
+            (match Shaped.view ct, Shaped.view rt with
+             | .ranked cd _, .ranked rd _ =>
+                 Shaped.dimsVerdict cd rd
+             | .unranked _, .unranked _ => .accept
+             | .ranked _ _, .unranked _ => .unknown
+             | .unranked _, .ranked _ _ => .unknown
+             | .scalar, _ => .reject
+             | _, .scalar => .reject
+             | _, _ => .unknown)
+      | _, _ => .unknown
+
 /-- Obligations from recorded all-match claims in the mechanism
 summary, each a Kleene implication from the claim's consensus
 verdict. The summary is the authority for which named-slot
@@ -708,6 +776,8 @@ def allMatchObligations (ctx : DeclarationContext)
           ((parseTypesMatchClaimId claim.id).map
             (fun _ => claim.id)) <|>
           ((parseOperandElementSameClaimId claim.id).map
+            (fun _ => claim.id)) <|>
+          ((parseBooleanConditionClaimId claim.id).map
             (fun _ => claim.id)))).foldl
         (fun acc id => if id ∈ acc then acc else acc ++ [id]) []
       ids.filterMap (fun id =>
@@ -722,7 +792,12 @@ def allMatchObligations (ctx : DeclarationContext)
             (typesMatchVerdict kind types schema op lhs rhs))) <|>
         ((parseOperandElementSameClaimId id).map (fun (i, j) =>
           Verdict.implies (ctx.traitVerdict op.decl id)
-            (operandElementSameVerdict types op i j))))
+            (operandElementSameVerdict types op i j))) <|>
+        ((parseBooleanConditionClaimId id).map
+          (fun (condition, result) =>
+            Verdict.implies (ctx.traitVerdict op.decl id)
+              (booleanConditionVerdict types schema op
+                condition result))))
 
 /-- Structural trait obligations of an operation instance, each as a
 Kleene implication from the corresponding trait verdict. Isolation is

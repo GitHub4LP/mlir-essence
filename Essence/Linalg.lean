@@ -453,7 +453,14 @@ def derivedMaps (d : DeclSemantics) (op : Operation) :
 /-- Memoized-indexing-maps judgment: absent accepts (no cache, no
 obligation); present without carried declaration semantics is
 `unknown`; present and decodable must equal the derived maps, and
-a malformed cache rejects. -/
+a malformed cache rejects. Map shape disagreement rejects
+definitely; result-term agreement is decided only over ground
+terms, since agreement between unresolved terms by name
+coincidence is not evidence — a cache result mentioning a
+variable that happens to share the declaration template's
+variable name would accept, and renaming the instance apart
+would reject, manufacturing both decisions. Unresolved result
+terms are `unknown`. -/
 def memoizedVerdict (structured : Option DeclSemantics)
     (op : Operation) : Verdict :=
   match op.discardableAttrs.filter
@@ -472,16 +479,27 @@ def memoizedVerdict (structured : Option DeclSemantics)
                   match derivedMaps d op with
                   | none => .unknown
                   | some expected =>
-                      if cached.length = expected.length &&
+                      if !(cached.length = expected.length &&
                           (cached.zip expected).all (fun (a, b) =>
                             a.dims = b.dims && a.syms = b.syms &&
-                            a.results.length = b.results.length &&
+                            a.results.length =
+                              b.results.length)) then
+                        .reject
+                      else if (cached.zip expected).all
+                          (fun (a, b) =>
                             (a.results.zip b.results).all
                               (fun (x, y) =>
-                                Term.beq
-                                  (normalizeAffine 64 [] x) y)) then
-                        .accept
-                      else .reject
+                                x.isGround && y.isGround)) then
+                        if (cached.zip expected).all
+                            (fun (a, b) =>
+                              (a.results.zip b.results).all
+                                (fun (x, y) =>
+                                  Term.beq
+                                    (normalizeAffine 64 [] x)
+                                    y)) then
+                          .accept
+                        else .reject
+                      else .unknown
   | _ :: _ :: _ => .reject
 
 theorem memoizedVerdict_absent {structured : Option DeclSemantics}

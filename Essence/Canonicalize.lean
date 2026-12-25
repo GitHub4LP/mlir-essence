@@ -153,7 +153,9 @@ def spliceRegion (fuel : Nat) (path : Path) (repl : Graph)
               | some op =>
                   let rewire : Splice.Renaming :=
                     (op.results.map Prod.fst).zip
-                      (repl.boundary.outputs.map Prod.fst)
+                      (repl.boundary.outputs.map
+                        (fun output =>
+                          Splice.renameValue ρ output.1))
                   ⟨block.id, block.args,
                     block.ops.take oi ++
                       rblock.ops.map (Splice.renameOp fuel ρ) ++

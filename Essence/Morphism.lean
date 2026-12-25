@@ -20,7 +20,11 @@ judgments, not driver modes:
   are part of the judgment, defined here without driver cases.
 
 The morphism verdict conjoins source well-formedness, target
-well-formedness, the τ boundary verdict, kind obligations, and
+well-formedness, the τ grouped boundary verdict — materialization
+is owed per source port group, as upstream materialization
+rebuilds a list of values together, so a 1:N link group is
+discharged by one covering materialization and not link by
+link — kind obligations, and
 cast residue. No component borrows acceptance from another, and
 `unknown` in any component blocks acceptance without collapsing
 to rejection. An engine may search for morphisms; it may not
@@ -62,14 +66,18 @@ theorem diagonalVerdict_reject_of_dropped {src tgt : Graph}
     simp at h
   · rfl
 
-/-- Legality of every operation in the target graph, at every
-depth, against the registry. Unregistered operations are
-`unknown`, so an unaccounted target blocks conversion acceptance. -/
+/-- Legality of every operation instance in the target graph, at
+every depth, against the registry. Dynamic legality reads the
+instance, with operand types from the target's boundary inputs and
+typed definitions. Unregistered operations are `unknown`, so an
+unaccounted target blocks conversion acceptance. -/
 def targetLegalityVerdict {src tgt : Graph}
     (reg : LegalityRegistry) (oracle : Oracle)
     (_m : Morphism src tgt) : Verdict :=
   allVerdict ((Definition.regionOps tgt.body).map
-    (fun op => reg.legalityVerdict oracle op.decl))
+    (fun op => reg.instanceVerdict oracle
+      (tgt.boundary.inputs ++ Typing.regionTypedDefs tgt.body)
+      op))
 
 /-- Kind obligations: diagonal τ for abstraction and rewrite;
 registry legality plus registry well-formedness for conversion. -/
@@ -94,7 +102,7 @@ def verdict {src tgt : Graph}
   allVerdict
     [WellFormed.graphVerdict ctx oracle fuel noTerminator src,
      WellFormed.graphVerdict ctx oracle fuel noTerminator tgt,
-     m.tau.boundaryVerdict materialization,
+     m.tau.groupedBoundaryVerdict materialization,
      m.kindVerdict legality oracle,
      castResidueVerdict (Definition.regionOps tgt.body)]
 
@@ -110,7 +118,7 @@ theorem verdict_accept {src tgt : Graph}
         .accept ∧
       WellFormed.graphVerdict ctx oracle fuel noTerminator tgt =
         .accept ∧
-      m.tau.boundaryVerdict materialization = .accept ∧
+      m.tau.groupedBoundaryVerdict materialization = .accept ∧
       m.kindVerdict legality oracle = .accept ∧
       castResidueVerdict (Definition.regionOps tgt.body) = .accept := by
   unfold verdict at h
@@ -169,9 +177,10 @@ theorem conversion_ne_accept_of_unregistered {src tgt : Graph}
   rw [Verdict.and_accept_iff] at hk
   unfold targetLegalityVerdict at hk
   rw [allVerdict_accept_iff] at hk
-  have := hk.2 (legality.legalityVerdict oracle op.decl)
+  have := hk.2 (legality.instanceVerdict oracle
+      (tgt.boundary.inputs ++ Typing.regionTypedDefs tgt.body) op)
     (List.mem_map.mpr ⟨op, hmem, rfl⟩)
-  rw [legality.legalityVerdict_unregistered hunreg] at this
+  rw [legality.instanceVerdict_unregistered hunreg] at this
   exact absurd this (by decide)
 
 /-- Refinement square: an accepted morphism relates a well-formed
@@ -190,7 +199,7 @@ def Square {src tgt : Graph}
         .accept ∧
       WellFormed.graphVerdict ctx oracle fuel noTerminator tgt =
         .accept ∧
-      m.tau.boundaryVerdict materialization = .accept
+      m.tau.groupedBoundaryVerdict materialization = .accept
 
 theorem square {src tgt : Graph}
     {ctx : DeclarationContext} {oracle : Oracle} {fuel : Nat}
@@ -226,7 +235,7 @@ theorem id_rewrite_accept {g : Graph}
   rcases hv with rfl | rfl | rfl | rfl | rfl
   · exact hwf
   · exact hwf
-  · exact Tau.id_boundaryVerdict htypes
+  · exact Tau.id_groupedBoundaryVerdict htypes
   · unfold kindVerdict diagonalVerdict
     simp [Tau.id]
   · exact hcast

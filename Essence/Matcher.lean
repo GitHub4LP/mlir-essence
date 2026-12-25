@@ -200,7 +200,7 @@ theorem conversion_accept_decomposes {ec : Engine.Context}
     (h : conversionVerdict ec tauOf rule src tgt = .accept) :
     WellFormed.graphVerdict ec.declarations ec.oracle ec.wfFuel
         ec.noTerminator tgt = .accept ∧
-      (tauOf src tgt).boundaryVerdict
+      (tauOf src tgt).groupedBoundaryVerdict
         ec.materialization = .accept ∧
       castResidueVerdict (Definition.regionOps tgt.body) =
         .accept := by

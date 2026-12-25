@@ -309,10 +309,11 @@
   {
    "category": "conversion",
    "classification": "modeled",
-   "counterpart": "Essence.Legality",
+   "counterpart": "Essence.ConversionDriver",
    "covers": [],
    "id": "transform.dialect-conversion-legality",
-   "source": "mlir/docs/DialectConversion.md"
+   "source": "mlir/docs/DialectConversion.md",
+   "unknownSource": "legality registry modeled (Essence.Legality) with per-instance dynamic legality: structured checks over result type, operand type, or attribute value, opaque checks by oracle, identity verdict of a dynamic entry unknown, partial conversion accepts with unknown legality and cast residue recorded as remaining and rejects on an illegal instance, explicit or dynamic, full conversion accepts only when every operation is legal and cast-free and is unknown under undecided legality, exploration steps owe well-formedness and tau but not intermediate legality, and non-accepting runs roll back transactionally or keep the mixed graph under a failure report (Essence.ConversionDriver); analysis conversion, folding modes, legalization search order, presence-sensitive dynamic callbacks, instance-sensitive recursive callbacks unmodeled; unknown-operation dynamic legality modeled as a registry entry below operation and dialect precedence, dynamic by construction with static or recursive claims at that scope registry defects"
   },
   {
    "category": "conversion",
@@ -320,7 +321,8 @@
    "counterpart": "Essence.Legality",
    "covers": [],
    "id": "transform.type-conversion-tau-materialization",
-   "source": "mlir/docs/DialectConversion.md"
+   "source": "mlir/docs/DialectConversion.md",
+   "unknownSource": "1:N signature conversion with grouped materialization judged (Essence.Legality, Essence.Morphism); call-site co-conversion judgment (Essence.CallSiteConversion); region/block-argument co-conversion judgment synchronized with the parent operation (Essence.RegionConversion); successor operand and non-entry block argument co-conversion judgment per edge and for multi-edge join supply (Essence.SuccessorConversion); shaped instances unmodeled"
   },
   {
    "category": "conversion",
@@ -328,7 +330,8 @@
    "counterpart": "Essence.Correspondence",
    "covers": [],
    "id": "transform.region-successor-symbol-correspondence",
-   "source": "mlir/docs/DialectConversion.md"
+   "source": "mlir/docs/DialectConversion.md",
+   "unknownSource": "site accounting and kind/successor/symbol obligations modeled (Essence.Correspondence); entry block-argument conversion synchronized with parent operands, results, and terminator modeled (Essence.RegionConversion); non-entry block argument and successor operand conversion modeled per edge and for multi-edge join supply, and branch-own operand conversion modeled per branch with accounting over every successor-bearing operation (Essence.SuccessorConversion)"
   },
   {
    "category": "conversion",
@@ -344,7 +347,7 @@
    "covers": [],
    "id": "transform.drr-pdl-declaration-surfaces",
    "source": "mlir/docs/DeclarativeRewrites.md",
-   "unknownSource": "meta-dialect modeled-object decision pending"
+   "unknownSource": "meta-dialect modeled-object decision pending; DRR Pattern declarations ingest in batch as rule records (Essence.DeclarativeRule, tools/drr.py --lib-root over mlir/lib .td declaration files at the pinned snapshot, reconciliation computed, low-level files classified out of scope); determined rules compile in batch to engine candidates judged by the morphism judgment (Essence.DeclarativeEngine, benefit-ordered); native leaves, constraint DAGs, unresolved names, segment-sized or count-ambiguous schemas, and region/successor schemas keep compilation unknown; attribute positions compile under an ingested ODS arguments layout (symbol binding and literal matching/construction, required attributes included), and without a layout an operation with attribute slots keeps compilation unknown; optional/variadic schemas compile when count binding is determined, occurrences propose at any region depth, and uncompiled rules are recorded in the family verdict, never dropped; PDL/PDLL unmodeled"
   },
   {
    "category": "conversion",
@@ -448,7 +451,7 @@
    "covers": [],
    "id": "composition.principal-residual-formula",
    "source": "mlir/docs/LangRef.md",
-   "unknownSource": "residual carries internal whole-operation formulas (Essence.Residual); slot satisfaction, structure, dominance, typing, yield, and trait obligations remain outside the formula, so refinement is strict, not exact"
+   "unknownSource": "residual is a structured obligation record (Essence.Residual): whole-operation formulas, ground-instantiated slot satisfaction per slot kind (attribute values exact; count-bound slots exact under the agreement connective folded over feasible bindings), named conformance obligations for counts (segmented counts carrying the size-vector formula over the size term), attribute presence, and channel disjointness, named ground typing-coherence obligations (identity consistency, carried type terms, boundary output types, successor edge types), named structural obligations (duplicate definitions, undefined uses, per-region shape), named dominance obligations (per-operation uses under computed visibility, block reachability, unknown-kind scope, boundary-output scope), named entry-predecessor and terminator-discipline obligations per region and block under the enclosing terminator exemption (the body exemption is a parameter, not a default), named region-kind agreement per operation, named trait obligations per component under the ancestor chain the nesting supplies, named per-edge yield obligations (drop-prefix and one forwarding obligation per declared target, named by parent, region index, dropped count, and target; their conjunction equals the registry-relative yield verdict in all three values, and an unregistered terminator's forwarding obligation remains at the interface boundary), and a context well-formedness obligation, the structural and dominance conjunctions equal to their verdicts exactly at decided verdicts, and fuel adequacy is a computable bound from body nesting depth (Essence.FuelAdequacy: structural shape, dominance, and region judgments stable past the bound, a rejected structural or dominance obligation rejecting its judgment at adequate fuel with no decidedness hypothesis, so use refinement at adequate fuel hypothesizes only region-judgment decidedness, which fuel cannot discharge since an oracle may reject a missing-declaration opaque obligation while the region judgment stays unknown); ground carriage parameterizes over boundary assignments restricted to boundary variables (instantiated-body obligations; empty assignment recovers the ground residual), and internal variables are retained as named existential residuals (witness assignments restricted to internal variables, residual re-derived from the simultaneously instantiated body, existential acceptance and universal rejection with an undecided middle), equality-defined internal variables are eliminated from the presented obligation record by substitution with two-sided existential-acceptance and universal-rejection equivalence over total environments agreeing on the boundary variables, recognition and iteration are automatic over the record (Essence.ResidualElim: no supplied membership proof, iterated elimination boundary-equivalent, complete in that no retained variable of the result is equality-defined in the result, eliminated variables occur in no resulting obligation, self-mentioning defining terms do not license elimination), and totality is the principal semantics on both sides (re-derivation quantifies over total witnesses assigning ground terms to retained internal variables, as presentation quantifies over total environments; partial witnesses are one-sided approximations, total existential acceptance implying partial and partial universal rejection implying total, with total universal rejection strictly stronger since the empty partial witness leaves a doubly-constrained variable undecided while every total witness rejects, so partial semantics is not identified with total), and re-derived and presented verdicts are identified family by family (ground families presented exactly under every environment, with an undecided ground component staying undecided under total presentation; attribute-value, port-check, region/successor-binding, and whole-operation formula families under silence on declared constraint parameters, silence shown necessary by counterexample; missing-declaration opaque obligations unconditionally), with segmented operand/result bindings and counts exact under every environment (the accepting size vectors are finitely enumerated from the declaration and the instance count, so the presented size-vector formula decodes a size term exactly as re-derivation from the substituted instance does, and the conformance obligations presented equal the re-derived conformance verdict in all three values), and renaming declared parameters, boundary variables, and retained internal variables apart from use-site names discharged by uniform shift of the derived record (schema constraints, obligation formulas, and retained variables shift together, the self variable renamed with them and instantiation naming the renamed self identity, so a use-site environment assigning only names below the bound is silent on the renamed record by disjointness and cannot decide a renamed parameter or retained variable), identifying the renamed record with the record derived from a renamed definition is exact for retained variables (both retain the shifted internal variables) and false syntactically in general (derived boundary slots bind the conventional self variable, the renamed record's the renamed self identity), with the obligation formulas identified under corresponding environments by the mixed renaming that shifts declared names and fixes shifted carried variables (whole-operation, attribute-value, count-bound and segmented port, region/successor binding, and boundary-slot formulas), under the collision condition that no shifted carried variable is a declared name, whose necessity a counterexample fixes, and ground obligations renaming to themselves so their identification is frozen-verdict invariance under renaming the definition, remaining named family by family; re-derived recomputation of ground families is identified for the structure-only families (structural shape, dominance, terminator, entry-predecessor, region-kind, context recompute to themselves under instantiation) and for typing coherence and yield typing (decided values preserved, undecided components decided by witnesses), and the trait family is identified component by component (structure-only, segment, same-type, elementwise, token, and placement components preserve decided values or recompute identically without a ground hypothesis; same-shape, same-element, all-match, and destination-style components preserve decided values under ground carried types, the hypothesis necessary because substitution can create a shaped encoding inside a known scalar constructor's parameters and turn a decided view undecided, and typing acceptance supplies the hypothesis while a rejecting trait component under undecided typing does not), with the structured-operation component split out of the trait conjunction: it does not preserve decided values wholesale (a memoized-indexing-maps cache carried as an unresolved variable in discardable attributes rejects as malformed and accepts under a witness assigning a well-formed cache), and its identification needs the cache term's own groundness rather than the carried types': with cache entries and property and inherent terms ground the memoized judgment is unchanged by instantiation exactly (cache groundness alone insufficient, the derived maps reading the index attributes), and with every carried term and typed definition ground the structured component and the full trait conjunction are identified; the parameterized residual is presented as one principal schema whose boundary slots carry the assignment variables themselves, instantiated by substitution restricted to boundary variables and silent on the self variable (an assignment variable named by the self identity stays unassigned in presentation, renaming apart discharging the collision), its slot lists identical to the family member re-derived at the same assignment when the self identity is not a boundary variable, and its formula the presented residual formula under the assignment, so instance verdicts against the one schema and the family member are equal exactly under the presented and re-derived formula identification above; ground obligations' frozen verdicts are invariant between the renamed record and the record derived from the renamed definition for every ground family (typing, structural shape, dominance, yield, entry-predecessor, terminator discipline, region-kind agreement, and context obligations recompute to the original record's in all three values, undecided components included, the shift's left inverse turning decided-value preservation under substitution into equality; renaming neither grounds nor ungrounds a term, so no ground hypothesis is needed), and the conformance obligations derived from a renamed definition are the renamed obligations of the original record obligation for obligation, the segmented count formulas renaming with their size terms, and the full trait conjunction, structured-operation component included, is invariant under renaming component for component in all three values (Essence.ResidualTraitRename: shaped, elementwise, all-match, destination-style, and token components by direct renaming lemmas, since renaming creates no shaped encoding, and the structured component by direct renaming lemmas over its decoded instance, declaration-instance, and memoized-cache judgments, the cache comparison deciding agreement only over ground result terms, which renaming fixes, so unresolved cache or template result terms stay unknown on both sides rather than agreeing or disagreeing by variable name); refinement remains strict, not exact"
   },
   {
    "category": "conversion",
@@ -1907,8 +1910,7 @@
    ],
    "id": "conversion.ComplexToStandard",
    "source": "mlir/include/mlir/Conversion/ComplexToStandard",
-   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
-   "counterpart": "Essence.Conversion"
+   "unknownSource": "rule bodies are C++ pattern implementations, opaque inputs judged by the morphism judgment when proposed; not transcribed per operation"
   },
   {
    "category": "conversion",
@@ -2120,8 +2122,7 @@
    ],
    "id": "conversion.MathToFuncs",
    "source": "mlir/include/mlir/Conversion/MathToFuncs",
-   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
-   "counterpart": "Essence.Conversion"
+   "unknownSource": "rule bodies are C++ pattern implementations, opaque inputs judged by the morphism judgment when proposed; not transcribed per operation"
   },
   {
    "category": "conversion",
@@ -2322,8 +2323,7 @@
    ],
    "id": "conversion.SCFToControlFlow",
    "source": "mlir/include/mlir/Conversion/SCFToControlFlow",
-   "unknownSource": "conversion declaration ingested (Essence.Conversion); rule bodies unmodeled",
-   "counterpart": "Essence.Conversion"
+   "unknownSource": "rule bodies are C++ pattern implementations, opaque inputs judged by the morphism judgment when proposed; not transcribed per operation"
   },
   {
    "category": "conversion",

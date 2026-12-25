@@ -18,14 +18,31 @@ This module is the judgment layer over the boundary correspondence
 τ (`Essence/Tau.lean`), before any conversion driver:
 
 - legality resolution: an operation entry takes precedence over a
-  dialect entry, as upstream `getOpInfo` checks the operation map
-  before the dialect map. Duplicate entries at the winning level
+  dialect entry, and both take precedence over the unknown-operation
+  entry (`markUnknownOpDynamicallyLegal`), as upstream `getOpInfo`
+  checks the operation map, then the dialect map, and only then the
+  unknown-operation callback. The unknown-operation entry is dynamic
+  by construction upstream — a callback deciding per instance, never
+  a blanket legal or illegal marking and never recursively legal —
+  so a static action or a recursive claim at that scope is a
+  registry defect here. Duplicate entries at the winning level
   resolve by consensus, not by registration order: upstream maps
   overwrite, so a conflicting duplicate silently wins by position;
   here an accept/reject conflict is `unknown`. Dynamic legality is
-  a registered opaque predicate decided by the oracle, so its
-  provenance and dependency scope are recorded instead of hidden in
-  a callback.
+  a per-instance judgment, as upstream: the callback receives the
+  operation instance and returns legal, illegal, or no answer
+  (`ConversionTarget::isLegal` / `isIllegal`,
+  `DialectConversion.cpp`, pinned snapshot), so two instances of
+  one operation can differ. A structured dynamic check names the
+  instance component it reads — a result type, an operand type, an
+  attribute value — and evaluates a formula over that term; an
+  opaque dynamic check is decided by the oracle, with provenance
+  and dependency scope recorded instead of hidden in a callback.
+  Identity-level legality of a dynamic entry is therefore
+  `unknown`: no instance, no verdict. Callback composition
+  upstream chains a newer callback before an older one; here
+  duplicate dynamic entries resolve by consensus like every other
+  duplicate, a recorded remedy.
 - recursive legality is a separate claim on an entry, optionally
   conditioned on a formula, matching upstream
   `markOpRecursivelyLegal`. It is not implied by legality, and a
@@ -67,34 +84,171 @@ well-formedness, and morphism refinement are separate obligations.
 
 namespace Essence
 
-/-- Scope of a legality registration: one operation, or every
-operation of a dialect. Operation scope is more specific and wins. -/
+/-- Scope of a legality registration: one operation, every
+operation of a dialect, or every operation with no operation or
+dialect registration (the unknown-operation callback). Specificity
+wins in that order. -/
 inductive LegalityScope where
   | op (id : CtorId)
   | dialect (name : String)
+  | unknownOp
 deriving DecidableEq, Repr
 
-/-- Registered legality action. `dynamic` carries the opaque
-predicate that decides legality per instance, with its provenance
-and dependency scope, instead of an unrecorded callback. -/
+/-- A dynamic legality check: the instance component it reads and
+the formula over that component's term, with variable `0` denoting
+the term as in slot satisfaction, or an opaque predicate the
+oracle decides for this instance. A component the instance does
+not carry — a missing result or operand, an operand with no
+carried type, an absent attribute — is `unknown`, never a guessed
+legal or illegal: presence-sensitive callbacks need a presence
+check this judgment does not yet carry. -/
+inductive DynamicCheck where
+  | resultType (index : Nat) (check : Formula)
+  | operandType (index : Nat) (check : Formula)
+  | attribute (name : String) (check : Formula)
+  | opaque (pred : OpaquePred)
+  /-- A callback that answers the same verdict for every instance,
+  as in `markUnknownOpDynamicallyLegal([](Operation *) { return
+  true; })`. The constant is the registered callback's stated
+  answer, not a default: without this entry the same operation is
+  `unknown`. -/
+  | constant (verdict : Verdict)
+deriving Repr
+
+namespace DynamicCheck
+
+/-- Evaluate a check formula over one carried term. -/
+def evalTerm (oracle : Oracle) (check : Formula)
+    (term : Term) : Verdict :=
+  check.eval (fun v => if v = 0 then some term else none) oracle
+
+/-- Instance verdict of a dynamic check. Operand types come from
+the supplied typed definitions, as in satisfaction; conflicting
+duplicate typed definitions are a typing-coherence obligation, and
+the first carried type is read here exactly as there. Attribute
+values are read across all three channels by consensus, so a name
+carried twice with disagreeing verdicts is `unknown`. -/
+def instanceVerdict (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation) :
+    DynamicCheck → Verdict
+  | .resultType index check =>
+      match op.results[index]? with
+      | some (_, term) => evalTerm oracle check term
+      | none => .unknown
+  | .operandType index check =>
+      match op.operands[index]? with
+      | some value =>
+          match Typing.typeOf? typed value with
+          | some term => evalTerm oracle check term
+          | none => .unknown
+      | none => .unknown
+  | .attribute name check =>
+      let values :=
+        (op.properties ++ op.inherentAttrs ++
+          op.discardableAttrs).filterMap (fun entry =>
+            if entry.1 = name then some entry.2 else none)
+      if values.isEmpty then .unknown
+      else Verdict.consensus
+        (values.map (evalTerm oracle check))
+  | .opaque pred => oracle pred
+  | .constant verdict => verdict
+
+theorem instanceVerdict_constant (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation)
+    (verdict : Verdict) :
+    (DynamicCheck.constant verdict).instanceVerdict oracle typed
+        op = verdict := rfl
+
+theorem instanceVerdict_opaque (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation)
+    (pred : OpaquePred) :
+    (DynamicCheck.opaque pred).instanceVerdict oracle typed op =
+      oracle pred := rfl
+
+theorem instanceVerdict_resultType_missing (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation)
+    (index : Nat) (check : Formula)
+    (h : op.results[index]? = none) :
+    (DynamicCheck.resultType index check).instanceVerdict
+        oracle typed op = .unknown := by
+  simp [instanceVerdict, h]
+
+theorem instanceVerdict_attribute_absent (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation)
+    (name : String) (check : Formula)
+    (h : (op.properties ++ op.inherentAttrs ++
+        op.discardableAttrs).all
+          (fun entry => !(entry.1 == name)) = true) :
+    (DynamicCheck.attribute name check).instanceVerdict
+        oracle typed op = .unknown := by
+  unfold instanceVerdict
+  have hempty : ((op.properties ++ op.inherentAttrs ++
+        op.discardableAttrs).filterMap (fun entry =>
+          if entry.1 = name then some entry.2 else none)) = [] := by
+    rw [List.filterMap_eq_nil_iff]
+    intro entry hmem
+    rw [List.all_eq_true] at h
+    have hne := h entry hmem
+    have hne' : entry.1 ≠ name := by simpa using hne
+    exact if_neg hne'
+  show (if ((op.properties ++ op.inherentAttrs ++
+        op.discardableAttrs).filterMap (fun entry =>
+          if entry.1 = name then some entry.2 else none)).isEmpty
+      then Verdict.unknown
+      else Verdict.consensus
+        (((op.properties ++ op.inherentAttrs ++
+          op.discardableAttrs).filterMap (fun entry =>
+            if entry.1 = name then some entry.2 else none)).map
+          (evalTerm oracle check))) = .unknown
+  rw [hempty]
+  rfl
+
+end DynamicCheck
+
+/-- Registered legality action. `dynamic` carries the check that
+decides legality per instance, instead of an unrecorded callback. -/
 inductive LegalityAction where
   | legal
   | illegal
-  | dynamic (pred : OpaquePred)
-deriving DecidableEq, Repr
+  | dynamic (check : DynamicCheck)
+deriving Repr
 
 namespace LegalityAction
 
-/-- Verdict of one action under an oracle: dynamic legality is
-exactly as decided as its predicate, `unknown` included. -/
-def verdict (oracle : Oracle) : LegalityAction → Verdict
+/-- Identity-level verdict of one action: a dynamic action has no
+identity verdict, because the instance decides. Deciding it here
+from an oracle alone would let one instance's answer stand for
+every instance of the operation. -/
+def verdict (_oracle : Oracle) : LegalityAction → Verdict
   | .legal => .accept
   | .illegal => .reject
-  | .dynamic pred => oracle pred
+  | .dynamic _ => .unknown
 
-theorem verdict_dynamic (oracle : Oracle) (pred : OpaquePred) :
-    (LegalityAction.dynamic pred).verdict oracle =
-      oracle pred := rfl
+theorem verdict_dynamic (oracle : Oracle)
+    (check : DynamicCheck) :
+    (LegalityAction.dynamic check).verdict oracle =
+      .unknown := rfl
+
+/-- Instance verdict of one action. -/
+def instanceVerdict (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation) :
+    LegalityAction → Verdict
+  | .legal => .accept
+  | .illegal => .reject
+  | .dynamic check => check.instanceVerdict oracle typed op
+
+/-- A non-dynamic action decides every instance as it decides the
+identity; only dynamic legality is instance-sensitive. -/
+theorem instanceVerdict_of_ne_dynamic {action : LegalityAction}
+    (oracle : Oracle) (typed : List (ValueId × Term))
+    (op : Operation)
+    (h : ∀ check, action ≠ .dynamic check) :
+    action.instanceVerdict oracle typed op =
+      action.verdict oracle := by
+  cases action with
+  | legal => rfl
+  | illegal => rfl
+  | dynamic check => exact absurd rfl (h check)
 
 end LegalityAction
 
@@ -127,12 +281,21 @@ def dialectEntries (reg : LegalityRegistry) (id : CtorId) :
     List LegalityEntry :=
   reg.entries.filter (fun e => e.scope == .dialect id.dialect)
 
+/-- Entries registered for operations with no operation or dialect
+registration: the unknown-operation callback, as data. -/
+def unknownEntries (reg : LegalityRegistry) :
+    List LegalityEntry :=
+  reg.entries.filter (fun e => e.scope == .unknownOp)
+
 /-- Entries that decide this operation's legality: operation
-entries if any exist, otherwise dialect entries. Precedence is by
-specificity, never by registration order. -/
+entries if any exist, otherwise dialect entries, otherwise the
+unknown-operation entries. Precedence is by specificity, never by
+registration order, matching upstream `getOpInfo`. -/
 def chosenEntries (reg : LegalityRegistry) (id : CtorId) :
     List LegalityEntry :=
-  if (reg.opEntries id).isEmpty then reg.dialectEntries id
+  if (reg.opEntries id).isEmpty then
+    if (reg.dialectEntries id).isEmpty then reg.unknownEntries
+    else reg.dialectEntries id
   else reg.opEntries id
 
 /-- Legality verdict of an operation: consensus of the chosen
@@ -172,6 +335,20 @@ theorem legalityVerdict_dialect_fallback {reg : LegalityRegistry}
   rw [hop, hdialect]
   simp [Verdict.consensus_singleton]
 
+/-- The unknown-operation entry decides only an operation with no
+operation or dialect registration. -/
+theorem legalityVerdict_unknown_fallback
+    {reg : LegalityRegistry} {oracle : Oracle} {id : CtorId}
+    {e : LegalityEntry}
+    (hop : reg.opEntries id = [])
+    (hdialect : reg.dialectEntries id = [])
+    (hunknown : reg.unknownEntries = [e]) :
+    reg.legalityVerdict oracle id =
+      e.action.verdict oracle := by
+  unfold legalityVerdict chosenEntries
+  rw [hop, hdialect, hunknown]
+  simp [Verdict.consensus_singleton]
+
 /-- Conflicting chosen entries are `unknown`: neither registration
 wins by position. -/
 theorem legalityVerdict_conflict {reg : LegalityRegistry}
@@ -190,25 +367,77 @@ theorem legalityVerdict_conflict {reg : LegalityRegistry}
     rw [← hv]
     exact List.mem_map_of_mem he
 
-/-- A dynamic entry the oracle cannot decide leaves legality
-`unknown`; it does not collapse to legal or illegal by context. -/
+/-- A dynamic entry leaves identity legality `unknown` whatever
+the oracle says: the instance decides, and there is no instance
+here. It does not collapse to legal or illegal by context. -/
 theorem legalityVerdict_dynamic_unknown {reg : LegalityRegistry}
-    {oracle : Oracle} {id : CtorId} {pred : OpaquePred}
+    {oracle : Oracle} {id : CtorId} {check : DynamicCheck}
     (h : reg.opEntries id =
-      [⟨.op id, .dynamic pred, none⟩])
-    (horacle : oracle pred = .unknown) :
+      [⟨.op id, .dynamic check, none⟩]) :
     reg.legalityVerdict oracle id = .unknown := by
   rw [legalityVerdict_op_precedence h]
-  simp [LegalityAction.verdict, horacle]
+  rfl
+
+/-- Instance legality verdict: consensus of the chosen entries'
+instance verdicts. This is the judgment upstream `isLegal` /
+`isIllegal` pair decides per instance: accept is legal, reject is
+illegal, and `unknown` is neither — an unregistered operation, a
+dynamic check the instance does not decide, and conflicting
+registrations all stay `unknown`. -/
+def instanceVerdict (reg : LegalityRegistry) (oracle : Oracle)
+    (typed : List (ValueId × Term)) (op : Operation) : Verdict :=
+  Verdict.consensus
+    ((reg.chosenEntries op.decl).map
+      (fun e => e.action.instanceVerdict oracle typed op))
+
+theorem instanceVerdict_unregistered {reg : LegalityRegistry}
+    {oracle : Oracle} {typed : List (ValueId × Term)}
+    {op : Operation}
+    (h : reg.chosenEntries op.decl = []) :
+    reg.instanceVerdict oracle typed op = .unknown := by
+  simp [instanceVerdict, h, Verdict.consensus_nil]
+
+theorem instanceVerdict_op_precedence {reg : LegalityRegistry}
+    {oracle : Oracle} {typed : List (ValueId × Term)}
+    {op : Operation} {e : LegalityEntry}
+    (h : reg.opEntries op.decl = [e]) :
+    reg.instanceVerdict oracle typed op =
+      e.action.instanceVerdict oracle typed op := by
+  unfold instanceVerdict chosenEntries
+  rw [h]
+  simp [Verdict.consensus_singleton]
+
+/-- Instance legality refines identity legality only through
+dynamic entries: with no dynamic chosen entry the two verdicts
+agree on every instance. -/
+theorem instanceVerdict_eq_legalityVerdict_of_no_dynamic
+    {reg : LegalityRegistry} {oracle : Oracle}
+    {typed : List (ValueId × Term)} {op : Operation}
+    (h : ∀ e ∈ reg.chosenEntries op.decl,
+      ∀ check, e.action ≠ .dynamic check) :
+    reg.instanceVerdict oracle typed op =
+      reg.legalityVerdict oracle op.decl := by
+  unfold instanceVerdict legalityVerdict
+  congr 1
+  apply List.map_congr_left
+  intro e he
+  exact LegalityAction.instanceVerdict_of_ne_dynamic oracle
+    typed op (h e he)
 
 /-- Registry well-formedness of one entry: a recursive-legality
 claim on an illegal entry is a definite defect, since upstream
 requires the operation to be legal or dynamically legal before it
-can be recursively legal. -/
+can be recursively legal. An unknown-operation entry is likewise
+defective unless it is dynamic with no recursive claim: upstream
+registers only a callback there, with recursive legality fixed
+false, so a static action or a recursive claim at that scope
+states a registration upstream cannot express. -/
 def entryVerdict (e : LegalityEntry) : Verdict :=
-  match e.action, e.recursiveClaim with
-  | .illegal, some _ => .reject
-  | _, _ => .accept
+  match e.scope, e.action, e.recursiveClaim with
+  | .unknownOp, .dynamic _, none => .accept
+  | .unknownOp, _, _ => .reject
+  | _, .illegal, some _ => .reject
+  | _, _, _ => .accept
 
 /-- Well-formedness of the whole registry. -/
 def registryVerdict (reg : LegalityRegistry) : Verdict :=
@@ -224,6 +453,24 @@ theorem registryVerdict_reject_of_illegal_recursive
   apply allVerdict_reject_of_mem (List.mem_map_of_mem hmem)
   unfold entryVerdict
   rw [haction, hclaim]
+  cases e.scope <;> rfl
+
+/-- A static unknown-operation entry is a registry defect,
+however it would decide instances. -/
+theorem registryVerdict_reject_of_unknown_static
+    {reg : LegalityRegistry} {e : LegalityEntry}
+    (hmem : e ∈ reg.entries)
+    (hscope : e.scope = .unknownOp)
+    (hstatic : ∀ check, e.action ≠ .dynamic check) :
+    reg.registryVerdict = .reject := by
+  unfold registryVerdict
+  apply allVerdict_reject_of_mem (List.mem_map_of_mem hmem)
+  unfold entryVerdict
+  rw [hscope]
+  cases haction : e.action with
+  | legal => rfl
+  | illegal => cases e.recursiveClaim <;> rfl
+  | dynamic check => exact absurd haction (hstatic check)
 
 /-- Recursive-legality verdict of an operation: legality conjoined
 with the chosen entries' recursive claims, where an absent claim
@@ -276,6 +523,26 @@ theorem recursiveVerdict_unconditional {reg : LegalityRegistry}
   simp [recursiveVerdict, hchosen, legalityVerdict,
     Verdict.consensus_singleton, LegalityAction.verdict,
     Formula.eval, Verdict.and]
+
+/-- Instance recursive-legality verdict: instance legality
+conjoined with the chosen entries' recursive claims. A
+dynamically legal instance can be recursively legal, as upstream
+allows; the identity-level `recursiveVerdict` never accepts a
+dynamic entry, because no instance decides it there. The claim
+formula itself still evaluates unbound: an instance-sensitive
+recursive callback is a separate check this judgment does not yet
+carry. -/
+def instanceRecursiveVerdict (reg : LegalityRegistry)
+    (oracle : Oracle) (typed : List (ValueId × Term))
+    (op : Operation) : Verdict :=
+  if (reg.chosenEntries op.decl).isEmpty then .unknown
+  else
+    Verdict.and (reg.instanceVerdict oracle typed op)
+      (Verdict.consensus
+        ((reg.chosenEntries op.decl).map (fun e =>
+          match e.recursiveClaim with
+          | none => Verdict.reject
+          | some f => f.eval (fun _ => none) oracle)))
 
 end LegalityRegistry
 
@@ -678,6 +945,69 @@ theorem groupedBoundaryVerdict_accept_iff
       τ.correspondenceVerdict = .accept ∧
         τ.groupedMaterializationVerdict reg = .accept :=
   Verdict.and_accept_iff
+
+private theorem eq_singleton_of_nodup_mem {α : Type}
+    {l : List α} {p : α} (hnd : l.Nodup) (hmem : p ∈ l)
+    (hall : ∀ x ∈ l, x = p) : l = [p] := by
+  cases l with
+  | nil => simp at hmem
+  | cons a l =>
+    have ha : a = p := hall a (by simp)
+    subst ha
+    cases l with
+    | nil => rfl
+    | cons b l =>
+      exfalso
+      have hb : b = a := hall b (by simp)
+      subst hb
+      simp at hnd
+
+/-- The identity correspondence groups each port with itself
+alone, so the grouped obligation on identity is the per-link
+one. -/
+theorem groupTargets_id {b : Boundary} {p : PortRef}
+    (hp : p ∈ b.ports) : (id b).groupTargets p = [p] := by
+  apply eq_singleton_of_nodup_mem
+  · unfold groupTargets id
+    apply List.Nodup.map_on
+    · intro x hx y hy _
+      simp only [List.mem_filter, List.mem_dedup,
+        List.mem_map] at hx hy
+      obtain ⟨⟨a, -, rfl⟩, hxp⟩ := hx
+      obtain ⟨⟨c, -, rfl⟩, hyp⟩ := hy
+      simp at hxp hyp
+      rw [hxp, hyp]
+    · exact List.Nodup.filter _ (List.nodup_dedup _)
+  · rw [mem_groupTargets_iff, mem_id_links]
+    exact ⟨rfl, hp⟩
+  · intro q hq
+    rw [mem_groupTargets_iff, mem_id_links] at hq
+    exact hq.1.symm
+
+/-- Identity correspondence needs no materialization under the
+grouped obligation either, provided every boundary type is a
+ground type constructor. -/
+theorem id_groupedBoundaryVerdict {b : Boundary}
+    {reg : MaterializationRegistry}
+    (htypes : ∀ p ∈ b.ports, ∃ t, b.portType p = some t ∧
+      Typing.typeTermVerdict t = .accept) :
+    (id b).groupedBoundaryVerdict reg = .accept := by
+  rw [groupedBoundaryVerdict_accept_iff]
+  refine ⟨id_correspondenceVerdict b, ?_⟩
+  rw [groupedMaterializationVerdict_accept_iff]
+  constructor
+  · intro p hp
+    obtain ⟨q, hq⟩ := hp
+    rw [mem_id_links] at hq
+    obtain ⟨rfl, hpports⟩ := hq
+    obtain ⟨t, ht, htype⟩ := htypes p hpports
+    refine groupMaterializationVerdict_castFree ht
+      (ts := [t]) ?_ (by simp) ⟨htype, by simp [htype]⟩ ?_
+    · rw [groupTargets_id hpports]
+      simp [ht]
+    · simp [Term.beq_refl]
+  · intro p hp
+    simp [id] at hp
 
 end Tau
 

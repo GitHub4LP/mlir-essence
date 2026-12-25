@@ -27,6 +27,9 @@ import Essence.Interpret
 import Essence.Definition
 import Essence.Refinement
 import Essence.Residual
+import Essence.ResidualElim
+import Essence.ResidualTraitRename
+import Essence.FuelAdequacy
 import Essence.Tau
 import Essence.Legality
 import Essence.TermDecl
@@ -51,3 +54,16 @@ import Essence.Conversion
 import Essence.SymbolInterface
 import Essence.Function
 import Essence.OpAsm
+import Essence.CallSiteConversion
+
+import Essence.ConversionDriver
+import Essence.RuleFidelity
+
+
+import Essence.RegionConversion
+
+import Essence.SuccessorConversion
+
+
+import Essence.DeclarativeRule
+import Essence.DeclarativeEngine

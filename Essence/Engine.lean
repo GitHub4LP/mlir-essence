@@ -12,9 +12,13 @@ unknown, or cast-bearing, because acceptance is not its to redefine.
 Candidate enumeration is exhaustive over the supplied rules for the
 current graph, and classification examines every candidate: a rejected
 or unknown candidate never stops the search for an accepted one.
-Greedy choice is the first accepted candidate in enumeration order;
-benefit or priority heuristics would be strategy layered on top, never
-legality.
+Greedy choice is the first accepted candidate in enumeration order.
+Pattern benefit is a selection judgment layered on top of
+applicability, never legality: a higher-benefit applicable pattern
+preempts a lower one, an equal-benefit applicable rival leaves the
+choice to driver order and is therefore `unknown` here, and no
+benefit value makes an inapplicable pattern applicable or an
+accepted morphism rejected.
 
 Report semantics are part of the judgment surface, stated before any
 driver breadth:
@@ -153,6 +157,132 @@ theorem firstAcceptedBy_complete {α : Type} {verdictOf : α → Verdict}
         cases hmem with
         | inl h => subst h; contradiction
         | inr h => exact ih h
+
+/-- A pattern competing for one site: its static benefit and the
+three-valued applicability of its match at that site. Benefit is
+declared at pattern construction upstream (`PatternBenefit`,
+pinned snapshot); applicability is the match outcome, where a
+definite match failure is `reject` and an undecided match is
+`unknown`, not a silent non-match. -/
+structure PatternCandidate where
+  name : String
+  benefit : Nat
+  applicability : Verdict
+deriving DecidableEq, Repr
+
+/-- Benefit selection judgment: is `chosen` the pattern a
+benefit-ordered applicator selects from `candidates` at this
+site? Selection accepts exactly when the chosen pattern is
+applicable and every rival is either inapplicable or of strictly
+lower benefit. A definitely applicable higher-benefit rival
+preempts, so selection rejects; an equal-benefit applicable
+rival, or a rival of at least equal benefit whose applicability
+is undecided, leaves the outcome to driver order or to the
+undecided match, so selection is `unknown`. An inapplicable
+chosen pattern rejects whatever its benefit, and a chosen
+pattern absent from the candidate list is `unknown`, not
+selected by default. -/
+def selectionVerdict (candidates : List PatternCandidate)
+    (chosen : PatternCandidate) : Verdict :=
+  if chosen ∉ candidates then .unknown
+  else match chosen.applicability with
+    | .reject => .reject
+    | .unknown => .unknown
+    | .accept =>
+      if candidates.any (fun o => o.name ≠ chosen.name ∧
+          o.applicability = .accept ∧
+          chosen.benefit < o.benefit) then .reject
+      else if candidates.any (fun o => o.name ≠ chosen.name ∧
+          chosen.benefit ≤ o.benefit ∧
+          o.applicability ≠ .reject) then .unknown
+      else .accept
+
+/-- Selection acceptance decomposes: the chosen pattern is a
+candidate, is applicable, and no rival of at least equal benefit
+is applicable or undecided. -/
+theorem selectionVerdict_accept {candidates : List PatternCandidate}
+    {chosen : PatternCandidate}
+    (h : selectionVerdict candidates chosen = .accept) :
+    chosen ∈ candidates ∧ chosen.applicability = .accept ∧
+      ∀ o ∈ candidates, o.name ≠ chosen.name →
+        chosen.benefit ≤ o.benefit →
+        o.applicability = .reject := by
+  unfold selectionVerdict at h
+  split at h
+  · cases h
+  · rename_i hmem
+    have hmem : chosen ∈ candidates := of_not_not hmem
+    split at h
+    · cases h
+    · cases h
+    · rename_i happ
+      split at h
+      · cases h
+      · rename_i hpreempt
+        split at h
+        · cases h
+        · rename_i htie
+          refine ⟨hmem, happ, ?_⟩
+          intro o ho hname hbenefit
+          by_contra hrej
+          exact htie (List.any_eq_true.mpr
+            ⟨o, ho, by simp [hname, hbenefit, hrej]⟩)
+
+/-- A definitely applicable higher-benefit rival preempts:
+selection of the lower-benefit pattern rejects, whatever the
+lower pattern's own applicability. -/
+theorem selectionVerdict_reject_of_higher
+    {candidates : List PatternCandidate}
+    {chosen rival : PatternCandidate}
+    (hmem : chosen ∈ candidates)
+    (happ : chosen.applicability = .accept)
+    (hrival : rival ∈ candidates)
+    (hname : rival.name ≠ chosen.name)
+    (hrapp : rival.applicability = .accept)
+    (hbenefit : chosen.benefit < rival.benefit) :
+    selectionVerdict candidates chosen = .reject := by
+  unfold selectionVerdict
+  rw [if_neg (by simpa using hmem), happ]
+  rw [if_pos]
+  exact List.any_eq_true.mpr
+    ⟨rival, hrival, by simp [hname, hrapp, hbenefit]⟩
+
+/-- An inapplicable chosen pattern is never selected, whatever
+its benefit: benefit does not manufacture applicability. -/
+theorem selectionVerdict_reject_of_inapplicable
+    {candidates : List PatternCandidate}
+    {chosen : PatternCandidate}
+    (hmem : chosen ∈ candidates)
+    (happ : chosen.applicability = .reject) :
+    selectionVerdict candidates chosen = .reject := by
+  unfold selectionVerdict
+  rw [if_neg (by simpa using hmem), happ]
+
+/-- An undecided chosen match leaves selection undecided:
+unknown applicability is not a non-match. -/
+theorem selectionVerdict_unknown_of_undecided
+    {candidates : List PatternCandidate}
+    {chosen : PatternCandidate}
+    (hmem : chosen ∈ candidates)
+    (happ : chosen.applicability = .unknown) :
+    selectionVerdict candidates chosen = .unknown := by
+  unfold selectionVerdict
+  rw [if_neg (by simpa using hmem), happ]
+
+/- Selection examples: preemption, tie, undecided rival, and a
+lower-benefit undecided rival that cannot preempt. -/
+#guard selectionVerdict [⟨"low", 1, .accept⟩, ⟨"high", 2, .accept⟩]
+    ⟨"low", 1, .accept⟩ == .reject
+#guard selectionVerdict [⟨"low", 1, .accept⟩, ⟨"high", 2, .accept⟩]
+    ⟨"high", 2, .accept⟩ == .accept
+#guard selectionVerdict [⟨"a", 1, .accept⟩, ⟨"b", 1, .accept⟩]
+    ⟨"a", 1, .accept⟩ == .unknown
+#guard selectionVerdict [⟨"a", 1, .accept⟩, ⟨"b", 2, .unknown⟩]
+    ⟨"a", 1, .accept⟩ == .unknown
+#guard selectionVerdict [⟨"a", 2, .accept⟩, ⟨"b", 1, .unknown⟩]
+    ⟨"a", 2, .accept⟩ == .accept
+#guard selectionVerdict [⟨"a", 1, .accept⟩]
+    ⟨"absent", 9, .accept⟩ == .unknown
 
 /-- Engine report taxonomy. Distinct constructors, never merged:
 success of some steps implies none of convergence, completeness,
@@ -376,6 +506,10 @@ example :
 example (ec : Context) (g : Graph) :
     (run ec [] 3 g).report = .skipped := rfl
 
+#print axioms selectionVerdict_accept
+#print axioms selectionVerdict_reject_of_higher
+#print axioms selectionVerdict_reject_of_inapplicable
+#print axioms selectionVerdict_unknown_of_undecided
 #print axioms firstAcceptedBy_sound
 #print axioms firstAcceptedBy_complete
 #print axioms applied_target_wellFormed

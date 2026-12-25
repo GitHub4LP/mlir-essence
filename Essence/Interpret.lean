@@ -200,6 +200,7 @@ def Formula.opaqueFree : Formula → Bool
   | .and f g => f.opaqueFree && g.opaqueFree
   | .or f g => f.opaqueFree && g.opaqueFree
   | .not f => f.opaqueFree
+  | .agree f g => f.opaqueFree && g.opaqueFree
 
 /-- Compile a predicate tree. Returns the formula and the downgrade
 reasons for every uncompilable leaf, in traversal order. The only
@@ -1081,15 +1082,17 @@ theorem parseVariadicAllMatch_sound {code : String}
 
 /-- `TypesMatchWith` obligations (`OpBase.td`, pinned snapshot)
 recognized in predicate-trait position: the identity transform
-(carried types equal) and the element transform over a shaped or
+(carried types equal), the element transform over a shaped or
 complex container class (element type of the left slot equals the
-right slot's carried type). Other transforms and comparators —
-`getI1SameShape`, range/domain projections, optional forms — stay
-opaque leaves. -/
+right slot's carried type), and the `getI1SameShape` transform
+(the right slot carries `i1`, or the left slot's shape with `i1`
+element). Other transforms and comparators — range/domain
+projections, optional forms — stay opaque leaves. -/
 inductive TypesMatchKind where
   | element
   | type
   | bufferization
+  | i1SameShape
 deriving DecidableEq, Repr
 
 namespace TypesMatchKind
@@ -1098,7 +1101,8 @@ def claimId (kind : TypesMatchKind) (lhs rhs : String) : CtorId :=
   ⟨"ods", "TypesMatchWith:" ++
     (match kind with
      | .element => "element" | .type => "type"
-     | .bufferization => "bufferization") ++
+     | .bufferization => "bufferization"
+     | .i1SameShape => "i1SameShape") ++
     ":" ++ lhs ++ "," ++ rhs⟩
 
 end TypesMatchKind
@@ -1120,6 +1124,9 @@ def typesMatchPredTexts (kind : TypesMatchKind)
   | .bufferization =>
       ["(::mlir::bufferization::detail::typesMatchAfterBufferization($_op, $" ++
         lhs ++ ", $" ++ rhs ++ "))"]
+  | .i1SameShape =>
+      ["(std::equal_to<>()(::getI1SameShape($" ++ lhs ++
+        ".getType()), $" ++ rhs ++ ".getType()))"]
   | .element =>
       typesMatchElementClasses.flatMap (fun cls =>
         ["(std::equal_to<>()(::llvm::cast<" ++ cls ++ ">($" ++ lhs ++
@@ -1152,6 +1159,8 @@ def parseTypesMatchWith (code : String) :
         some (.type, lhs, rhs)
       else if code ∈ typesMatchPredTexts .bufferization lhs rhs then
         some (.bufferization, lhs, rhs)
+      else if code ∈ typesMatchPredTexts .i1SameShape lhs rhs then
+        some (.i1SameShape, lhs, rhs)
       else none
   | _ => none
 
@@ -1182,7 +1191,11 @@ theorem parseTypesMatchWith_sound {code : String}
           · obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h
             rename_i hmem
             exact hmem
-          · simp at h
+          · split at h
+            · obtain ⟨rfl, rfl, rfl⟩ := Option.some.inj h
+              rename_i hmem
+              exact hmem
+            · simp at h
   · simp at h
 
 #guard parseTypesMatchWith
@@ -1195,6 +1208,11 @@ theorem parseTypesMatchWith_sound {code : String}
 
 #guard parseTypesMatchWith
     "(std::equal_to<>()(::getI1SameShape($input.getType()), $result.getType()))" ==
+  some (.i1SameShape, "input", "result")
+
+/- A look-alike projection is a different predicate. -/
+#guard parseTypesMatchWith
+    "(std::equal_to<>()(getI1SameShape($input.getType()), $result.getType()))" ==
   none
 
 #guard parseAllMatch (allMatchPredText .rank ["source", "result"]) ==
@@ -1432,6 +1450,81 @@ def operandElementSameClaimId (i j : Nat) : CtorId :=
       (.cPred "(::mlir::getElementTypeOrSelf($_op.getOperand(0)) == ::mlir::getElementTypeOrSelf($_op.getOperand(1)))"))
     == none
 
+/-- Slot name carried by a `SubstLeaves` conjunct binding `$_self`
+to `$name.getType()` with exactly the given leaf. Anything else
+resolves nothing. -/
+def substSlotName (leaf : String) : RawPred → Option String
+  | .substLeaves "$_self" replacement (.cPred code) =>
+      if code = leaf then
+        match betweenText "$" ".getType()" replacement with
+        | some name =>
+            if name.isEmpty || name.toList.any
+                (fun ch => !(ch.isAlphanum || ch == '_')) then none
+            else some name
+        | none => none
+      else none
+  | _ => none
+
+/-- Recognize `BooleanConditionOrMatchingShape<condition, result>`
+(`ArithOps.td`, pinned snapshot) by exact reconstruction of its
+`Or` tree: the condition is signless `i1`, or both slots are
+shaped with matching shapes. A look-alike tree — a different
+width, a missing shaped conjunct, a shape leaf over other slots —
+does not match and stays opaque. The obligation is over named
+slots, so the claim identity carries both names. -/
+def parseBooleanCondition : RawPred → Option (String × String)
+  | .or isI1 (.and (.and shapedCond shapedResult) (.cPred shapeEq)) =>
+      match substSlotName "($_self.isSignlessInteger(1))" isI1,
+          substSlotName "(::llvm::isa<::mlir::ShapedType>($_self))"
+            shapedCond,
+          substSlotName "(::llvm::isa<::mlir::ShapedType>($_self))"
+            shapedResult with
+      | some condition, some condition', some result =>
+          if condition = condition' && shapeEq =
+              "((::llvm::cast<::mlir::ShapedType>($" ++ condition ++
+              ".getType()).getShape()) == " ++
+              "(::llvm::cast<::mlir::ShapedType>($" ++ result ++
+              ".getType()).getShape()) && " ++
+              "(::llvm::cast<::mlir::ShapedType>($" ++ result ++
+              ".getType()).getShape()) == " ++
+              "(::llvm::cast<::mlir::ShapedType>($" ++ condition ++
+              ".getType()).getShape()))" then
+            some (condition, result)
+          else none
+      | _, _, _ => none
+  | _ => none
+
+/-- Claim identity for a recognized boolean-condition obligation. -/
+def booleanConditionClaimId (condition result : String) : CtorId :=
+  ⟨"ods", s!"BooleanConditionOrMatchingShape:{condition},{result}"⟩
+
+#guard parseBooleanCondition
+    (.or
+      (.substLeaves "$_self" "$condition.getType()"
+        (.cPred "($_self.isSignlessInteger(1))"))
+      (.and
+        (.and
+          (.substLeaves "$_self" "$condition.getType()"
+            (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))"))
+          (.substLeaves "$_self" "$result.getType()"
+            (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))")))
+        (.cPred "((::llvm::cast<::mlir::ShapedType>($condition.getType()).getShape()) == (::llvm::cast<::mlir::ShapedType>($result.getType()).getShape()) && (::llvm::cast<::mlir::ShapedType>($result.getType()).getShape()) == (::llvm::cast<::mlir::ShapedType>($condition.getType()).getShape()))")))
+    == some ("condition", "result")
+
+/- A wider integer condition is a different predicate. -/
+#guard parseBooleanCondition
+    (.or
+      (.substLeaves "$_self" "$condition.getType()"
+        (.cPred "($_self.isSignlessInteger(8))"))
+      (.and
+        (.and
+          (.substLeaves "$_self" "$condition.getType()"
+            (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))"))
+          (.substLeaves "$_self" "$result.getType()"
+            (.cPred "(::llvm::isa<::mlir::ShapedType>($_self))")))
+        (.cPred "((::llvm::cast<::mlir::ShapedType>($condition.getType()).getShape()) == (::llvm::cast<::mlir::ShapedType>($result.getType()).getShape()) && (::llvm::cast<::mlir::ShapedType>($result.getType()).getShape()) == (::llvm::cast<::mlir::ShapedType>($condition.getType()).getShape()))")))
+    == none
+
 /-- Placement obligation recognized in parameterized-native trait
 position: `HasParent` / `HasAncestor` (`OpBase.td`, pinned snapshot)
 name parent or ancestor operations by C++ class name. Ingestion
@@ -1543,6 +1636,15 @@ def compileTrait (reg : TraitRegistry) (ireg : InterfaceRegistry) :
   | .genInternal name =>
       compileContract reg name s!"gen-internal-trait-contract:{name}"
   | .pred name pred =>
+      match parseBooleanCondition pred with
+      | some (condition, result) =>
+          -- The obligation is enforced by well-formedness over the
+          -- two named slots' carried types; the principal formula
+          -- stays constant-true, as with the all-match obligations.
+          { TraitCompilation.empty with
+            claims := [⟨booleanConditionClaimId condition result,
+              .accept, "ArithOps.td"⟩] }
+      | none =>
       match parseOperandElementSameAs pred with
       | some (i, j) =>
           -- The obligation is enforced by well-formedness over the

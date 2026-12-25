@@ -148,7 +148,17 @@ theorem hygieneVerdict_capture_reject {g : Graph} {op : Operation}
 /-- The splice construction: replace the operation at `index` in
 the host body's first block by the replacement's operations,
 renamed by `ρ`, and rewire uses of the matched results to the
-replacement outputs in the operations after the splice point.
+renamed replacement outputs, in the operations after the splice
+point and in the host boundary outputs. The renaming applies
+to the outputs as it does to every inserted definition:
+rewiring to the unrenamed output name would leave downstream
+uses naming a value the inserted body does not define.
+Replacement boundary inputs are substituted by the matched
+operands, in order: a boundary input is the replacement's name
+for the operand it consumes, not a host value that happens to
+share the name — without the substitution, splicing into a host
+whose operand values differ from the replacement's boundary
+names would silently rewire the body to unrelated host values.
 Outside the construction's shape the host is returned unchanged;
 proposing the host is harmless because acceptance is still the
 morphism judgment's. -/
@@ -160,12 +170,20 @@ def splice (fuel index : Nat) (g repl : Graph) (ρ : Renaming) :
       | some op =>
           let rewire : Renaming :=
             (op.results.map Prod.fst).zip
-              (repl.boundary.outputs.map Prod.fst)
+              (repl.boundary.outputs.map
+                (fun output => renameValue ρ output.1))
           let before := block.ops.take index
           let after := (block.ops.drop (index + 1)).map
             (renameOp fuel rewire)
-          let inserted := rblock.ops.map (renameOp fuel ρ)
-          { g with body := ⟨kind,
+          let inserted := rblock.ops.map (renameOp fuel
+            ((repl.boundary.inputs.map Prod.fst).zip
+              op.operands ++ ρ))
+          { g with
+            boundary := ⟨g.boundary.inputs,
+              g.boundary.outputs.map
+                (fun output =>
+                  (renameValue rewire output.1, output.2))⟩
+            body := ⟨kind,
               ⟨block.id, block.args,
                 before ++ inserted ++ after⟩ :: rest⟩ }
       | none => g

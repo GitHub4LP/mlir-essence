@@ -129,7 +129,7 @@ theorem portsVerdict_single {oracle : Oracle} {slot : PortSlot}
     (h : slot.arity = .single) {term : Option Term} :
     portsVerdict oracle [slot] [term] = portCheck oracle slot term := by
   cases hc : portCheck oracle slot term <;>
-    simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
+    simp [portsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
       Verdict.and, h, hc]
 
 /-- Split actual terms into the runs segment sizes declare, in slot
@@ -545,7 +545,7 @@ one mismatching element rejects. -/
 example :
     portsVerdict unknownOracle [eqSlot "xs" .variadic i32Type]
       [some i32Type, some indexType] = .reject := by
-  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
+  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
     portCheck, termVerdict, Formula.eval, selfEnv, selfVar,
     Term.subst, eqSlot, i32Type, indexType, allVerdict, Verdict.and,
     Term.isGround, Term.beq, Term.beqList, List.range_succ]
@@ -553,7 +553,7 @@ example :
 example :
     portsVerdict unknownOracle [eqSlot "xs" .variadic i32Type]
       [some i32Type, some i32Type] = .accept := by
-  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
+  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
     portCheck, termVerdict, Formula.eval, selfEnv, selfVar,
     Term.subst, eqSlot, i32Type, allVerdict, Verdict.and,
     Term.isGround, Term.beq, Term.beqList, List.range_succ]
@@ -566,7 +566,7 @@ example :
     portsVerdict unknownOracle
       [eqSlot "a" .optional i32Type, eqSlot "b" .optional indexType]
       [some i32Type] = .unknown := by
-  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
+  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
     portCheck, termVerdict, Formula.eval, selfEnv, selfVar,
     Term.subst, eqSlot, i32Type, indexType, allVerdict, Verdict.and,
     Term.isGround, Term.beq, Term.beqList]
@@ -576,7 +576,7 @@ constant-true constraint: no type, no satisfaction claim. -/
 example :
     portsVerdict unknownOracle [⟨"x", .single, .top⟩] [none] =
       .unknown := by
-  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
+  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
     portCheck, Verdict.and]
 
 /-- An opaque slot constraint the oracle cannot decide is `unknown`,
@@ -587,7 +587,7 @@ example :
         .opaque ⟨"AnyType:cpred", [.operand 0, .wholeOp],
           "Constraints.td"⟩⟩]
       [some i32Type] = .unknown := by
-  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict,
+  simp [portsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
     portCheck, termVerdict, Formula.eval, unknownOracle, Verdict.and]
 
 /-- Attribute values are checked by name: a mismatching value
@@ -614,7 +614,7 @@ example :
       [⟨"body", .single, .ssacfg, .unconstrained,
         .eq (.var selfVar) i32Type⟩]
       [⟨.ssacfg, []⟩] = .unknown := by
-  simp [regionsVerdict, slotBindingVerdicts, bindingsVerdict,
+  simp [regionsVerdict, slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
     objectVerdict, Formula.eval, Term.subst, Term.isGround, selfVar,
     i32Type, Verdict.and]
 

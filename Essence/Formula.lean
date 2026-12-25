@@ -135,6 +135,202 @@ theorem consensus_nil : consensus [] = .unknown := rfl
 theorem consensus_singleton (v : Verdict) : consensus [v] = v := by
   cases v <;> rfl
 
+/-- Unanimity over feasible alternatives, as when counts admit
+several bindings of items to slots and the actual binding is one
+of them: acceptance requires every alternative to accept,
+rejection requires every alternative to reject, and no feasible
+alternative rejects. A split — one alternative accepting, another
+rejecting — is `unknown`, as is any undecided alternative. This
+is neither Kleene conjunction (which would reject a split) nor
+disjunction (which would accept it), and it is not `consensus`:
+consensus combines claims about one fact, where an undecided
+claim does not weaken a decided one, while unanimity combines
+alternatives, where an undecided alternative leaves the judgment
+undecided. -/
+def unanimous (vs : List Verdict) : Verdict :=
+  if vs.isEmpty then .reject
+  else if vs.all (· == .accept) then .accept
+  else if vs.all (· == .reject) then .reject
+  else .unknown
+
+theorem unanimous_accept_iff {vs : List Verdict} :
+    unanimous vs = .accept ↔
+      vs ≠ [] ∧ ∀ v ∈ vs, v = .accept := by
+  unfold unanimous
+  by_cases hempty : vs.isEmpty = true
+  · have : vs = [] := by simpa using hempty
+    simp [this]
+  · have hne : vs ≠ [] := by
+      intro h; simp [h] at hempty
+    by_cases hall : vs.all (· == .accept) = true
+    · have hmem : ∀ v ∈ vs, v = .accept := by
+        intro v hv
+        have := List.all_eq_true.mp hall v hv
+        simpa using this
+      rw [ite_eq_right hempty, ite_eq_left hall]
+      exact ⟨fun _ => ⟨hne, hmem⟩, fun _ => rfl⟩
+    · have hnot : ¬ ∀ v ∈ vs, v = .accept := by
+        intro hmem
+        exact hall (List.all_eq_true.mpr (fun v hv => by
+          simp [hmem v hv]))
+      by_cases hrej : vs.all (· == .reject) = true <;>
+        simp [hempty, hall, hrej, hnot]
+
+theorem unanimous_reject_iff {vs : List Verdict} :
+    unanimous vs = .reject ↔
+      vs = [] ∨ ∀ v ∈ vs, v = .reject := by
+  unfold unanimous
+  by_cases hempty : vs.isEmpty = true
+  · have : vs = [] := by simpa using hempty
+    simp [this]
+  · have hne : vs ≠ [] := by
+      intro h; simp [h] at hempty
+    by_cases hall : vs.all (· == .accept) = true
+    · have hmem : ∀ v ∈ vs, v = .accept := by
+        intro v hv
+        have := List.all_eq_true.mp hall v hv
+        simpa using this
+      have hnot : ¬ ∀ v ∈ vs, v = .reject := by
+        intro hrej
+        obtain ⟨v, hv⟩ := List.exists_mem_of_ne_nil vs hne
+        have h1 := hmem v hv
+        have h2 := hrej v hv
+        rw [h1] at h2
+        simp at h2
+      simp [hempty, hall, hne, hnot]
+    · by_cases hrej : vs.all (· == .reject) = true
+      · have hmem : ∀ v ∈ vs, v = .reject := by
+          intro v hv
+          have := List.all_eq_true.mp hrej v hv
+          simpa using this
+        rw [ite_eq_right hempty, ite_eq_right hall,
+          ite_eq_left hrej]
+        exact ⟨fun _ => Or.inr hmem, fun _ => rfl⟩
+      · have hnot : ¬ ∀ v ∈ vs, v = .reject := by
+          intro hmem
+          exact hrej (List.all_eq_true.mpr (fun v hv => by
+            simp [hmem v hv]))
+        simp [hempty, hall, hrej, hne, hnot]
+
+/-- A split alternative set is undecided: neither side wins. -/
+theorem unanimous_split : unanimous [.accept, .reject] = .unknown :=
+  rfl
+
+/-- An undecided alternative leaves unanimity undecided, unlike
+consensus of claims. -/
+theorem unanimous_unknown_mem {vs : List Verdict}
+    (h : .unknown ∈ vs) : unanimous vs = .unknown := by
+  cases hv : unanimous vs with
+  | accept =>
+      obtain ⟨-, hall⟩ := unanimous_accept_iff.mp hv
+      simp [hall .unknown h]
+  | reject =>
+      rcases unanimous_reject_iff.mp hv with hempty | hall
+      · simp [hempty] at h
+      · simp [hall .unknown h]
+  | unknown => rfl
+
+theorem unanimous_nil : unanimous [] = .reject := rfl
+
+theorem unanimous_singleton (v : Verdict) : unanimous [v] = v := by
+  cases v <;> rfl
+
+/-- Agreement of two alternatives: decided only when both decide
+the same way. Folding agreement over a nonempty alternative set
+is its unanimity; the fold has no identity element, since an
+identity would have to agree with both acceptance and rejection,
+so the empty set is handled by the caller, not by a unit. -/
+def agree (a b : Verdict) : Verdict :=
+  if a = b then a else .unknown
+
+theorem agree_accept_iff {a b : Verdict} :
+    agree a b = .accept ↔ a = .accept ∧ b = .accept := by
+  cases a <;> cases b <;> simp [agree]
+
+theorem agree_reject_iff {a b : Verdict} :
+    agree a b = .reject ↔ a = .reject ∧ b = .reject := by
+  cases a <;> cases b <;> simp [agree]
+
+theorem agree_split : agree .accept .reject = .unknown := rfl
+
+theorem foldl_agree_accept_iff {init : Verdict} {vs : List Verdict} :
+    vs.foldl agree init = .accept ↔
+      init = .accept ∧ ∀ v ∈ vs, v = .accept := by
+  induction vs generalizing init with
+  | nil => simp
+  | cons v vs ih =>
+      simp only [List.foldl_cons, ih, agree_accept_iff,
+        List.mem_cons]
+      constructor
+      · rintro ⟨⟨hinit, hv⟩, hvs⟩
+        exact ⟨hinit, fun w hw => by
+          cases hw with
+          | inl hw => rw [hw]; exact hv
+          | inr hw => exact hvs w hw⟩
+      · rintro ⟨hinit, hvs⟩
+        exact ⟨⟨hinit, hvs v (Or.inl rfl)⟩,
+          fun w hw => hvs w (Or.inr hw)⟩
+
+theorem foldl_agree_reject_iff {init : Verdict} {vs : List Verdict} :
+    vs.foldl agree init = .reject ↔
+      init = .reject ∧ ∀ v ∈ vs, v = .reject := by
+  induction vs generalizing init with
+  | nil => simp
+  | cons v vs ih =>
+      simp only [List.foldl_cons, ih, agree_reject_iff,
+        List.mem_cons]
+      constructor
+      · rintro ⟨⟨hinit, hv⟩, hvs⟩
+        exact ⟨hinit, fun w hw => by
+          cases hw with
+          | inl hw => rw [hw]; exact hv
+          | inr hw => exact hvs w hw⟩
+      · rintro ⟨hinit, hvs⟩
+        exact ⟨⟨hinit, hvs v (Or.inl rfl)⟩,
+          fun w hw => hvs w (Or.inr hw)⟩
+
+/-- Folding agreement over alternatives is their unanimity: the
+fold order does not matter, because acceptance and rejection
+both require every alternative to decide the same way. -/
+theorem foldl_agree_eq_unanimous (init : Verdict)
+    (vs : List Verdict) :
+    vs.foldl agree init = unanimous (init :: vs) := by
+  cases h : vs.foldl agree init with
+  | accept =>
+      obtain ⟨hinit, hvs⟩ := foldl_agree_accept_iff.mp h
+      rw [unanimous_accept_iff.mpr ⟨by simp, fun v hv => by
+        rw [List.mem_cons] at hv
+        cases hv with
+        | inl hv => rw [hv]; exact hinit
+        | inr hv => exact hvs v hv⟩]
+  | reject =>
+      obtain ⟨hinit, hvs⟩ := foldl_agree_reject_iff.mp h
+      rw [unanimous_reject_iff.mpr (Or.inr fun v hv => by
+        rw [List.mem_cons] at hv
+        cases hv with
+        | inl hv => rw [hv]; exact hinit
+        | inr hv => exact hvs v hv)]
+  | unknown =>
+      cases hu : unanimous (init :: vs) with
+      | accept =>
+          obtain ⟨-, hall⟩ := unanimous_accept_iff.mp hu
+          have : vs.foldl agree init = .accept :=
+            foldl_agree_accept_iff.mpr
+              ⟨hall init (by simp),
+               fun v hv => hall v (List.mem_cons_of_mem init hv)⟩
+          rw [h] at this
+          simp at this
+      | reject =>
+          rcases unanimous_reject_iff.mp hu with hempty | hall
+          · simp at hempty
+          · have : vs.foldl agree init = .reject :=
+              foldl_agree_reject_iff.mpr
+                ⟨hall init (by simp),
+                 fun v hv => hall v (List.mem_cons_of_mem init hv)⟩
+            rw [h] at this
+            simp at this
+      | unknown => rfl
+
 end Verdict
 
 /-- Dependency scope of an opaque predicate: the declared slot it is
@@ -201,6 +397,16 @@ inductive TermPred where
   | hasValueSemantics
   /-- Inner predicate over the shaped element type. -/
   | shapedElement (inner : TermPred)
+  /-- Inner predicate over `getElementTypeOrSelf($_self)`
+  (`TypeUtilities.h`, pinned snapshot): the element type of a
+  shaped type, the type itself otherwise. A dialect type may be
+  shaped with an element this kernel cannot see, so it is
+  undecided rather than read as its own element. -/
+  | elementOrSelf (inner : TermPred)
+  /-- `isa<IntegerType>` with width at least the bound: the
+  exponent-width test of dynamically legal `math.fpowi`
+  (`MathToFuncs.cpp`, pinned snapshot). -/
+  | integerWidthAtLeast (minWidth : Nat)
   /-- Inner predicate over the complex element type. -/
   | complexElement (inner : TermPred)
   /-- Inner predicate over every `ArrayAttr` element. -/
@@ -643,6 +849,31 @@ def verdict : TermPred → Term → Verdict
       match shapedView term with
       | some (_, _, elem) => verdict inner elem
       | none => .unknown
+  | .elementOrSelf inner, term =>
+      if isExchangeOpaque term then .unknown
+      else
+        match shapedView term with
+        | some (_, _, elem) => verdict inner elem
+        | none =>
+            match term with
+            | .ctor .type ⟨"builtin", _⟩ _ => verdict inner term
+            | .ctor .type _ _ => .unknown
+            | .var _ => .unknown
+            | _ => .reject
+  | .integerWidthAtLeast minWidth, term =>
+      if isExchangeOpaque term then .unknown
+      else
+        match term with
+        | .ctor .type ⟨"builtin", name⟩ _ =>
+            if isIntegerName name then
+              match scalarWidth name with
+              | some width =>
+                  if width ≥ minWidth then .accept else .reject
+              | none => .unknown
+            else .reject
+        | .ctor .type _ _ => .unknown
+        | .var _ => .unknown
+        | _ => .reject
   | .complexElement inner, term =>
       match term with
       | .ctor .type ⟨"builtin", "complex"⟩ [element] =>
@@ -868,6 +1099,29 @@ private def scalableDimTerm (n : Int) : Term :=
 #guard (TermPred.hasStaticShape.verdict
     (scalableVector [.int 2, scalableDimTerm 4])) == .accept
 
+/- Element-or-self: scalar reads itself, shaped reads its
+element, a dialect type is undecided. -/
+#guard (TermPred.elementOrSelf
+    (.isaClass "::mlir::IntegerType")).verdict
+    (.ctor .type ⟨"builtin", "i32"⟩ []) == .accept
+
+#guard (TermPred.elementOrSelf
+    (.isaClass "::mlir::IntegerType")).verdict
+    (.ctor .type ⟨"builtin", "index"⟩ []) == .reject
+
+#guard (TermPred.elementOrSelf
+    (.isaClass "::mlir::IntegerType")).verdict
+    (.ctor .type ⟨"example", "shaped"⟩ []) == .unknown
+
+#guard (TermPred.integerWidthAtLeast 16).verdict
+    (.ctor .type ⟨"builtin", "i32"⟩ []) == .accept
+
+#guard (TermPred.integerWidthAtLeast 16).verdict
+    (.ctor .type ⟨"builtin", "i8"⟩ []) == .reject
+
+#guard (TermPred.integerWidthAtLeast 1).verdict
+    (.ctor .type ⟨"builtin", "f32"⟩ []) == .reject
+
 end TermPred
 
 /-- Minimal constraint formula. -/
@@ -880,6 +1134,14 @@ inductive Formula where
   | and (lhs rhs : Formula)
   | or (lhs rhs : Formula)
   | not (inner : Formula)
+  /-- Agreement of two feasible alternatives (`Verdict.agree`):
+  folding it over the alternatives the instance does not
+  distinguish, such as count-feasible slot bindings, gives their
+  unanimity. No Kleene connective expresses it — conjunction
+  rejects a split binding, disjunction accepts it — so the
+  language carries it directly rather than letting a residual
+  obligation freeze a verdict the oracle has not yet decided. -/
+  | agree (lhs rhs : Formula)
 deriving Repr
 
 /-- An oracle decides opaque predicates. The kernel does not assume the
@@ -907,6 +1169,8 @@ def eval (env : Nat → Option Term) (oracle : Oracle) : Formula → Verdict
   | .and lhs rhs => Verdict.and (eval env oracle lhs) (eval env oracle rhs)
   | .or lhs rhs => Verdict.or (eval env oracle lhs) (eval env oracle rhs)
   | .not inner => Verdict.not (eval env oracle inner)
+  | .agree lhs rhs =>
+      Verdict.agree (eval env oracle lhs) (eval env oracle rhs)
 
 theorem eval_top (env : Nat → Option Term) (oracle : Oracle) :
     eval env oracle .top = .accept := rfl
@@ -925,6 +1189,26 @@ theorem eval_or_reject_iff {env : Nat → Option Term} {oracle : Oracle}
     eval env oracle (.or f g) = .reject ↔
       eval env oracle f = .reject ∧ eval env oracle g = .reject :=
   Verdict.or_reject_iff
+
+theorem eval_agree_accept_iff {env : Nat → Option Term}
+    {oracle : Oracle} {f g : Formula} :
+    eval env oracle (.agree f g) = .accept ↔
+      eval env oracle f = .accept ∧
+        eval env oracle g = .accept :=
+  Verdict.agree_accept_iff
+
+theorem eval_agree_reject_iff {env : Nat → Option Term}
+    {oracle : Oracle} {f g : Formula} :
+    eval env oracle (.agree f g) = .reject ↔
+      eval env oracle f = .reject ∧
+        eval env oracle g = .reject :=
+  Verdict.agree_reject_iff
+
+/-- Split alternatives evaluate to `unknown`: the formula neither
+accepts on one alternative nor rejects on the other. -/
+theorem eval_agree_split (env : Nat → Option Term)
+    (oracle : Oracle) :
+    eval env oracle (.agree .top .bot) = .unknown := rfl
 
 /-- Unknown under negation stays unknown: negation never manufactures
 information. -/
@@ -953,5 +1237,10 @@ end Formula
 #print axioms Verdict.implies_unknown_reject
 #print axioms Formula.eval_and_accept_iff
 #print axioms Formula.eval_and_opaque_unknown_ne_accept
+#print axioms Verdict.unanimous_accept_iff
+#print axioms Verdict.unanimous_reject_iff
+#print axioms Formula.eval_agree_accept_iff
+#print axioms Formula.eval_agree_reject_iff
+#print axioms Verdict.foldl_agree_eq_unanimous
 
 end Essence

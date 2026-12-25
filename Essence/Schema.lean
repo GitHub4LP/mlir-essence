@@ -225,33 +225,72 @@ declare no `verify` body and whose trait classes define no
 not listed and keep blocking, as do
 C++ predicate leaves, structural parameterized traits such as
 `HasParent`, and every unrecognized reason. -/
+/- Pinned upstream snapshot every non-WF evidence entry cites.
+Re-pinning upstream invalidates every entry until re-audited:
+`tools/nonwf.py` fails when an entry cites another snapshot or
+a path absent at the pin. -/
+def nonWfEvidenceSnapshot : String :=
+  "b4b0ff22fcacb40a436d3e7c3c71e9fb52c19756"
+
+/-- One audited non-WF scope entry: the downgrade reason, the
+pinned upstream source the audit rests on, and the claim that
+source supports. The enumeration is this registry, not a bare
+name list: an entry without evidence cannot be added, because
+`nonWfBodyReasons` is derived from it and
+`nonWfEvidence_complete` requires every field present at the
+pinned snapshot. -/
+structure NonWfEvidence where
+  reason : String
+  source : String
+  claim : String
+deriving Repr, DecidableEq
+
+def nonWfEvidence : List NonWfEvidence :=
+[
+  ⟨"hook:hasFolder", "mlir/lib/IR/Verifier.cpp", "verification invokes verifyInvariants, never fold"⟩,
+  ⟨"hook:hasFoldMethod", "mlir/lib/IR/Verifier.cpp", "verification invokes verifyInvariants, never fold"⟩,
+  ⟨"hook:hasCanonicalizer", "mlir/lib/IR/Verifier.cpp", "verification never canonicalizes"⟩,
+  ⟨"hook:hasCanonicalizeMethod", "mlir/lib/IR/Verifier.cpp", "verification never canonicalizes"⟩,
+  ⟨"hook:hasCustomAssemblyFormat", "mlir/include/mlir/IR/OpBase.td", "assembly format is syntax, not verification"⟩,
+  ⟨"hook:assemblyFormat-custom", "mlir/include/mlir/IR/OpBase.td", "custom assembly parser/printer is syntax, not verification"⟩,
+  ⟨"hook:extraClassDeclaration:audited-nonwf", "mlir/include/mlir/IR/OpBase.td", "captured text audited free of WF-relevant members"⟩,
+  ⟨"hook:extraClassDefinition:audited-nonwf", "mlir/include/mlir/IR/OpBase.td", "captured text audited free of WF-relevant members"⟩,
+  ⟨"trait-contract-opaque:RecursiveMemoryEffects", "mlir/include/mlir/Interfaces/SideEffectInterfaces.h", "effect summary trait defines no verifyTrait"⟩,
+  ⟨"trait-contract-opaque:RecursivelySpeculatableImplTrait", "mlir/include/mlir/Interfaces/SideEffectInterfaces.h", "speculatability summary trait defines no verifyTrait"⟩,
+  ⟨"interface-contract-unregistered:PromotableRegionOpInterface", "mlir/include/mlir/Interfaces/MemorySlotInterfaces.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:PromotableMemOpInterface", "mlir/include/mlir/Interfaces/MemorySlotInterfaces.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:DestructurableAccessorOpInterface", "mlir/include/mlir/Interfaces/MemorySlotInterfaces.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:AffineMapAccessInterface", "mlir/include/mlir/Dialect/Affine/IR/AffineMemoryOpInterfaces.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:AffineReadOpInterface", "mlir/include/mlir/Dialect/Affine/IR/AffineMemoryOpInterfaces.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:VectorUnrollOpInterface", "mlir/include/mlir/Interfaces/VectorInterfaces.td", "transformation interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:InferIntDivisibilityOpInterface", "mlir/include/mlir/Interfaces/InferIntDivisibilityOpInterface.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:InferIntRangeInterface", "mlir/include/mlir/Interfaces/InferIntRangeInterface.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-contract-unregistered:ReifyRankedShapedTypeOpInterface", "mlir/include/mlir/Interfaces/InferTypeOpInterface.td", "analysis interface declares no verify body"⟩,
+  ⟨"interface-membership-conditional:SymbolOpInterface", "mlir/include/mlir/IR/SymbolInterfaces.td", "membership condition is name-attribute presence; verifier body modeled"⟩
+]
+
+/-- Attribute defaults are a reason family, not enumerated
+names: presence and constraint are declaration-exact and a
+verifier reading the default blocks under its own hook reason.
+The family carries the same evidence obligation. -/
+def nonWfDefaultEvidence : NonWfEvidence :=
+  ⟨"attribute-default-opaque:", "mlir/include/mlir/IR/OpBase.td",
+    "default is builder/accessor data; verifier blocks by hook"⟩
+
 def nonWfBodyReasons : List String :=
-  ["hook:hasFolder", "hook:hasFoldMethod", "hook:hasCanonicalizer",
-    "hook:hasCanonicalizeMethod", "hook:hasCustomAssemblyFormat",
-    "hook:assemblyFormat-custom",
-    "hook:extraClassDeclaration:audited-nonwf",
-    "hook:extraClassDefinition:audited-nonwf",
-    "trait-contract-opaque:RecursiveMemoryEffects",
-    "trait-contract-opaque:RecursivelySpeculatableImplTrait",
-    "interface-contract-unregistered:PromotableRegionOpInterface",
-    "interface-contract-unregistered:PromotableMemOpInterface",
-    "interface-contract-unregistered:DestructurableAccessorOpInterface",
-    "interface-contract-unregistered:AffineMapAccessInterface",
-    "interface-contract-unregistered:AffineReadOpInterface",
-    "interface-contract-unregistered:VectorUnrollOpInterface",
-    "interface-contract-unregistered:InferIntDivisibilityOpInterface",
-    "interface-contract-unregistered:InferIntRangeInterface",
-    "interface-contract-unregistered:ReifyRankedShapedTypeOpInterface",
-    -- `SymbolOpInterface` membership is instance-conditional by
-    -- declaration (`extraClassOf` is name-attribute presence,
-    -- `SymbolInterfaces.td`, pinned snapshot), and its verifier
-    -- body is declaration data modeled by
-    -- `Essence.symbolCheckingVerdict`, whose optional-symbol branch
-    -- decides both membership outcomes. Conditional membership is
-    -- therefore not a WF obligation; capability hooks remain
-    -- unknown on the body axis and still block unqualified `exact`.
-    -- Any other conditional membership keeps blocking.
-    "interface-membership-conditional:SymbolOpInterface"]
+  nonWfEvidence.map NonWfEvidence.reason
+
+/-- Every non-WF entry carries evidence at the pinned snapshot:
+no empty source or claim, and no duplicate reason. Adding a
+name without its audit record breaks this theorem. -/
+theorem nonWfEvidence_complete :
+    (nonWfEvidence.all fun e =>
+      !e.reason.isEmpty && !e.source.isEmpty &&
+        !e.claim.isEmpty) = true ∧
+    nonWfBodyReasons.Nodup ∧
+    !nonWfDefaultEvidence.source.isEmpty ∧
+    !nonWfDefaultEvidence.claim.isEmpty := by
+  decide
 
 def bodyReasonBlocksWf (reason : String) : Bool :=
   !(nonWfBodyReasons.contains reason ||

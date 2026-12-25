@@ -624,9 +624,9 @@ def all_match_of(code: str) -> tuple[str, list[str]] | None:
     return None
 
 
-# Mirror of Essence.parseTypesMatchWith: identity and element
-# transforms over shaped/complex container classes, exact text
-# reconstruction from the two slot names.
+# Mirror of Essence.parseTypesMatchWith: identity, element, and
+# getI1SameShape transforms, exact text reconstruction from the
+# two slot names.
 _TYPES_MATCH_ELEMENT_CLASSES = (
     "MemRefType", "TensorType", "ComplexType", "ShapedType",
     "VectorType", "RankedTensorType", "BaseMemRefType")
@@ -664,6 +664,9 @@ def types_match_of(code: str) -> bool:
     lhs, rhs = names
     if code == (f"(std::equal_to<>()(${lhs}.getType(), "
                 f"${rhs}.getType()))"):
+        return True
+    if code == (f"(std::equal_to<>()(::getI1SameShape"
+                f"(${lhs}.getType()), ${rhs}.getType()))"):
         return True
     casts = [f"::llvm::cast<{cls}>" for cls in
              _TYPES_MATCH_ELEMENT_CLASSES] + \
@@ -718,6 +721,49 @@ def operand_element_same_as_of(tree: dict) -> tuple[int, int] | None:
             f"::mlir::getElementTypeOrSelf($_op.getOperand({j})))"):
         return None
     return i, j
+
+
+# Mirror of Essence.parseBooleanCondition:
+# `BooleanConditionOrMatchingShape<condition, result>` (ArithOps.td)
+# recognized by exact reconstruction of its Or tree.
+def _subst_slot_name(tree: dict, leaf: str) -> str | None:
+    if tree.get("kind") != "substLeaves" or \
+            tree.get("pattern") != "$_self":
+        return None
+    child = tree.get("child") or {}
+    if child.get("kind") != "cPred" or child.get("code") != leaf:
+        return None
+    match = re.fullmatch(r"\$([A-Za-z0-9_]+)\.getType\(\)",
+                         tree.get("replacement") or "")
+    return match.group(1) if match else None
+
+
+def boolean_condition_of(tree: dict) -> tuple[str, str] | None:
+    try:
+        if tree["kind"] != "or" or tree["rhs"]["kind"] != "and" or \
+                tree["rhs"]["lhs"]["kind"] != "and":
+            return None
+        shape_eq = tree["rhs"]["rhs"]["code"]
+    except (KeyError, TypeError):
+        return None
+    shaped = "(::llvm::isa<::mlir::ShapedType>($_self))"
+    condition = _subst_slot_name(
+        tree["lhs"], "($_self.isSignlessInteger(1))")
+    condition2 = _subst_slot_name(tree["rhs"]["lhs"]["lhs"], shaped)
+    result = _subst_slot_name(tree["rhs"]["lhs"]["rhs"], shaped)
+    if condition is None or condition != condition2 or result is None:
+        return None
+    if shape_eq != (
+            f"((::llvm::cast<::mlir::ShapedType>(${condition}"
+            f".getType()).getShape()) == "
+            f"(::llvm::cast<::mlir::ShapedType>(${result}"
+            f".getType()).getShape()) && "
+            f"(::llvm::cast<::mlir::ShapedType>(${result}"
+            f".getType()).getShape()) == "
+            f"(::llvm::cast<::mlir::ShapedType>(${condition}"
+            f".getType()).getShape()))"):
+        return None
+    return condition, result
 
 
 def arity_of(named) -> str:
@@ -929,6 +975,8 @@ def _classify_trait(trait, _path: tuple = ()) -> tuple[dict, list[str]]:
                          types_match_of(tree["code"])):
                     reasons = []
                 if operand_element_same_as_of(tree) is not None:
+                    reasons = []
+                if boolean_condition_of(tree) is not None:
                     reasons = []
             except Exception:
                 pass

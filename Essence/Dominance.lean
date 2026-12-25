@@ -17,6 +17,14 @@ the initially visible values.
   visible outside it.
 - Unknown region kind yields `unknown`. Fuel exhaustion yields `unknown`,
   never a guessed verdict.
+- A boundary output must be visible at every exit of the body, where
+  an exit is a block with no outgoing successor edge: structural
+  conversion moves a result's definition from an entry-block
+  operation to a join block argument, and entry visibility alone
+  would leave that output undecided although every exit sees it.
+  With no exit the output is never yielded, which is `unknown`, not
+  acceptance; an exit that cannot see the output rejects, because
+  that path leaves the graph without yielding it.
 - Unreachable blocks are rejected rather than relaxed: dominance over an
   unreachable block is vacuous in the official verifier, and this model
   deliberately does not inherit that relaxation.
@@ -132,25 +140,64 @@ theorem regionVerdict_unknown_kind {fuel : Nat} {outer : List ValueId}
   subst h
   rfl
 
-/-- Dominance/scope verdict of a whole graph: boundary inputs are the
-initially visible values. A boundary output is accepted when visible
-without designating an exit block; an output defined in an SSACFG body
-but not visible from the entry block is `unknown`, because its legality
-depends on which exit yields it, which this layer does not designate. -/
-def graphVerdict (fuel : Nat) (g : Graph) : Verdict :=
+/-- Exit blocks of a region: blocks with no outgoing successor
+edge. A block whose terminator carries no successor is where the
+region yields its boundary outputs; a region where every block
+branches has no exit. -/
+def exitBlocks (r : Region) : List Block :=
+  r.blocks.filter (fun b => !(edges r).any (fun e => e.1 == b.id))
+
+/-- Boundary-output scope verdict of one output. A boundary input
+forwarded as output is visible everywhere; an undefined output
+rejects. In a graph region a defined output is in scope
+throughout. In an SSACFG body the output must be visible at the
+end of every exit block: acceptance when every exit sees it,
+rejection when some exit cannot, and `unknown` when the body has
+no exit to yield it or its kind is unknown. -/
+def outputVerdict (g : Graph) (v : ValueId) : Verdict :=
   let outer := g.boundary.inputs.map Prod.fst
   let defined := (topLevelDefs g.body).map Prod.fst
-  let entryVisible :=
-    match g.body.kind, g.body.blocks with
-    | .graph, _ => outer ++ defined
-    | .ssacfg, b :: _ => visibleAt g.body outer b.id (b.ops.length + 1)
-    | _, _ => outer
-  let outputVerdict (v : ValueId) : Verdict :=
-    if v ∈ entryVisible then .accept
-    else if v ∈ defined then .unknown
-    else .reject
-  Verdict.and (regionVerdict fuel outer g.body)
-    (allVerdict (g.boundary.outputs.map (fun o => outputVerdict o.1)))
+  if v ∈ outer then .accept
+  else if v ∉ defined then .reject
+  else match g.body.kind with
+    | .graph => .accept
+    | .unknown => .unknown
+    | .ssacfg =>
+        match (exitBlocks g.body).map
+            (fun b => (b.id, b.ops.length)) with
+        | [] => .unknown
+        | exits =>
+            if exits.all (fun p =>
+                v ∈ visibleAt g.body outer p.1 (p.2 + 1))
+            then .accept else .reject
+
+theorem outputVerdict_outer {g : Graph} {v : ValueId}
+    (h : v ∈ g.boundary.inputs.map Prod.fst) :
+    outputVerdict g v = .accept := by
+  simp [outputVerdict, h]
+
+theorem outputVerdict_undefined {g : Graph} {v : ValueId}
+    (houter : v ∉ g.boundary.inputs.map Prod.fst)
+    (hdefined : v ∉ (topLevelDefs g.body).map Prod.fst) :
+    outputVerdict g v = .reject := by
+  simp [outputVerdict, houter, hdefined]
+
+theorem outputVerdict_no_exit {g : Graph} {v : ValueId}
+    (houter : v ∉ g.boundary.inputs.map Prod.fst)
+    (hdefined : v ∈ (topLevelDefs g.body).map Prod.fst)
+    (hkind : g.body.kind = .ssacfg)
+    (hexits : exitBlocks g.body = []) :
+    outputVerdict g v = .unknown := by
+  simp [outputVerdict, houter, hdefined, hkind, hexits]
+
+/-- Dominance/scope verdict of a whole graph: boundary inputs are
+the initially visible values, conjoined with the region verdict
+and one boundary-output scope verdict per output. -/
+def graphVerdict (fuel : Nat) (g : Graph) : Verdict :=
+  Verdict.and
+    (regionVerdict fuel (g.boundary.inputs.map Prod.fst) g.body)
+    (allVerdict (g.boundary.outputs.map
+      (fun o => outputVerdict g o.1)))
 
 /-! Specification examples: the same cyclic use is legal in a graph
 region and illegal in an SSACFG region. -/

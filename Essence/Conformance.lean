@@ -829,70 +829,19 @@ every feasible binding to reject; bindings that split, or a binding
 whose check is `unknown`, leave the judgment `unknown` — the actual
 binding is one of them, and counts alone do not say which. -/
 def bindingsVerdict (vs : List Verdict) : Verdict :=
-  if vs.isEmpty then .reject
-  else if vs.all (· == .accept) then .accept
-  else if vs.all (· == .reject) then .reject
-  else .unknown
+  Verdict.unanimous vs
 
 theorem bindingsVerdict_accept_iff {vs : List Verdict} :
     bindingsVerdict vs = .accept ↔
-      vs ≠ [] ∧ ∀ v ∈ vs, v = .accept := by
-  unfold bindingsVerdict
-  by_cases hempty : vs.isEmpty = true
-  · have : vs = [] := by simpa using hempty
-    simp [this]
-  · have hne : vs ≠ [] := by
-      intro h; simp [h] at hempty
-    by_cases hall : vs.all (· == .accept) = true
-    · have hmem : ∀ v ∈ vs, v = .accept := by
-        intro v hv
-        have := List.all_eq_true.mp hall v hv
-        simpa using this
-      rw [ite_eq_right hempty, ite_eq_left hall]
-      exact ⟨fun _ => ⟨hne, hmem⟩, fun _ => rfl⟩
-    · have hnot : ¬ ∀ v ∈ vs, v = .accept := by
-        intro hmem
-        exact hall (List.all_eq_true.mpr (fun v hv => by
-          simp [hmem v hv]))
-      by_cases hrej : vs.all (· == .reject) = true <;>
-        simp [hempty, hall, hrej, hnot]
+      vs ≠ [] ∧ ∀ v ∈ vs, v = .accept :=
+  Verdict.unanimous_accept_iff
 
 /-- Rejection is likewise unanimous: one accepting or undecided
 binding is enough to withhold it. -/
 theorem bindingsVerdict_reject_iff {vs : List Verdict} :
     bindingsVerdict vs = .reject ↔
-      vs = [] ∨ ∀ v ∈ vs, v = .reject := by
-  unfold bindingsVerdict
-  by_cases hempty : vs.isEmpty = true
-  · have : vs = [] := by simpa using hempty
-    simp [this]
-  · have hne : vs ≠ [] := by
-      intro h; simp [h] at hempty
-    by_cases hall : vs.all (· == .accept) = true
-    · have hmem : ∀ v ∈ vs, v = .accept := by
-        intro v hv
-        have := List.all_eq_true.mp hall v hv
-        simpa using this
-      have hnot : ¬ ∀ v ∈ vs, v = .reject := by
-        intro hrej
-        obtain ⟨v, hv⟩ := List.exists_mem_of_ne_nil vs hne
-        have h1 := hmem v hv
-        have h2 := hrej v hv
-        rw [h1] at h2
-        simp at h2
-      simp [hempty, hall, hne, hnot]
-    · by_cases hrej : vs.all (· == .reject) = true
-      · have hmem : ∀ v ∈ vs, v = .reject := by
-          intro v hv
-          have := List.all_eq_true.mp hrej v hv
-          simpa using this
-        rw [ite_eq_right hempty, ite_eq_right hall, ite_eq_left hrej]
-        exact ⟨fun _ => Or.inr hmem, fun _ => rfl⟩
-      · have hnot : ¬ ∀ v ∈ vs, v = .reject := by
-          intro hmem
-          exact hrej (List.all_eq_true.mpr (fun v hv => by
-            simp [hmem v hv]))
-        simp [hempty, hall, hrej, hne, hnot]
+      vs = [] ∨ ∀ v ∈ vs, v = .reject :=
+  Verdict.unanimous_reject_iff
 
 /-- Block-count conformance of the actual regions against the declared
 slots, quantified over feasible bindings. A bound is checked against
@@ -914,7 +863,8 @@ theorem regionBlockCountsVerdict_single {name : String}
       blockCountVerdict bound r.blocks.length := by
   cases h : blockCountVerdict bound r.blocks.length <;>
     simp [regionBlockCountsVerdict, regionBindingVerdicts,
-      slotBindingVerdicts, bindingsVerdict, Verdict.and, h]
+      slotBindingVerdicts, bindingsVerdict, Verdict.unanimous,
+      Verdict.and, h]
 
 /-- Agreement between the region kind a declaration requires and the
 kind an instance carries. An unknown kind on either side is
